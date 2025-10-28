@@ -1,0 +1,15 @@
+[submodule "repos/relayer"]
+	path = repos/relayer
+	url = https://github.com/polymerdao/relayer
+[submodule "repos/payload-signer"]
+	path = repos/payload-signer
+	url = https://github.com/polymerdao/payload-signer
+[submodule "repos/proof-api"]
+	path = repos/proof-api
+	url = https://github.com/polymerdao/proof-api
+[submodule "repos/prover-contracts"]
+	path = repos/prover-contracts
+	url = https://github.com/polymerdao/prover-contracts
+[submodule "repos/solana-prover-contracts"]
+	path = repos/solana-prover-contracts
+	url = https://github.com/polymerdao/solana-prover-contracts

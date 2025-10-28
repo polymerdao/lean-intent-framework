@@ -7,9 +7,15 @@
 [submodule "repos/proof-api"]
 	path = repos/proof-api
 	url = https://github.com/polymerdao/proof-api
-[submodule "repos/prover-contracts"]
-	path = repos/prover-contracts
-	url = https://github.com/polymerdao/prover-contracts
 [submodule "repos/solana-prover-contracts"]
 	path = repos/solana-prover-contracts
 	url = https://github.com/polymerdao/solana-prover-contracts
+[submodule "evm_contracts/lib/forge-std"]
+	path = evm_contracts/lib/forge-std
+	url = https://github.com/foundry-rs/forge-std
+[submodule "evm_contracts/lib/prover-contracts"]
+	path = evm_contracts/lib/prover-contracts
+	url = https://github.com/polymerdao/prover-contracts
+[submodule "evm_contracts/lib/openzeppelin-contracts"]
+	path = evm_contracts/lib/openzeppelin-contracts
+	url = https://github.com/OpenZeppelin/openzeppelin-contracts

@@ -7,6 +7,7 @@
 use std/log
 use scripts/utils.nu 
 export use scripts/evm_contracts.nu 
+export use scripts/db_service.nu 
 
 export-env {
     log info "[make.nu] export-env"
@@ -31,5 +32,7 @@ export def init [] {
 # Aliases  
 ########################################################
 
-# EVM contracts
+# EVM contracts "evm_contracts"
 export alias ec = evm_contracts 
+# Database service "db_service"
+export alias dbs = db_service 

@@ -37,12 +37,24 @@ export def start [] {
     start-server
 }
 
+# restart the database service
+export def restart [] {
+    stop
+    start
+}
+
+# reset and restart the database service
+export def reset-restart [] {
+    stop-reset-db
+    start
+}
+
 # Stop PostgreSQL only (preserve RAM disk and data)
 export def stop [] {
     log info "Stopping PostgreSQL server only..."
     if (stop-postgresql) {
         print "✅ PostgreSQL stopped (RAM disk and data preserved)"
-        print $"🔄 Run '($CURRENT_SCRIPT) start' to restart with existing data"
+        print $"🔄 Run 'start' to restart with existing data"
     }
 }
 
@@ -59,7 +71,7 @@ export def stop-reset-db [] {
     }
 
     print "✅ PostgreSQL stopped and database reset (RAM disk preserved)"
-    print "🔄 Run 'main start' to create a fresh database"
+    print "🔄 Run 'start' to create a fresh database"
 }
 
 # Stop PostgreSQL and eject RAM disk completely

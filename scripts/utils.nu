@@ -331,14 +331,18 @@ export def wait-until [testing_condition: closure, max_attempts: int = 10, inter
 export def wait-result [worker: closure, max_attempts: int = 10, interval: duration = 200ms] {
     mut attempt = 0
     while $attempt < $max_attempts {
+        let next = $attempt + 1
         let result = try { do $worker } catch { |e| 
-            error make $e
+            if $next == $max_attempts {
+                log error (view source $worker)
+                error make $e
+            }
         }
         if $result != null {
             return $result
         }
         sleep $interval
-        $attempt += 1
+        $attempt = $next
     }
     return null
 }

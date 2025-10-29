@@ -8,6 +8,7 @@ use std/log
 use scripts/utils.nu 
 export use scripts/evm_contracts.nu 
 export use scripts/db_service.nu 
+export use scripts/db.nu 
 
 export-env {
     log info "[make.nu] export-env"

@@ -23,7 +23,7 @@ export def show-mod-help [name:string, description:string = ""] {
     print ""
 
     color-text green "Subcommands" | print
-    scope commands | where name =~ $'^($name) ' | each { |c| print $"  (color-text blue $c.name) - ($c.description)" } | ignore
+    scope commands | where name =~ $'^($name) ' or name =~ $'make ($name) ' | each { |c| print $"  (color-text blue $c.name) - ($c.description)" } | ignore
 
     let mod_aliases = scope aliases | where name =~ $'^($name) '
     if ($mod_aliases | is-not-empty) {

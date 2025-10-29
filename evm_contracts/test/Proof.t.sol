@@ -32,7 +32,7 @@ contract ProofTest is Test {
         console.log("validate event");
         (uint32 chainId, address emittingContract, bytes memory topics, bytes memory unindexedData) =
             prover.validateEvent(proof);
-        console.log("chainId", chainId);
+        console.log("srcChainId", chainId);
         console.log("emittingContract", emittingContract);
         console.log("topics", vm.toString(topics));
         console.log("unindexedData", vm.toString(unindexedData));

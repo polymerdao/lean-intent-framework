@@ -59,7 +59,12 @@ def start-chain-from-state [] {
 
 
 # test base64 encoded EVM proof with prover contract
-def "main test-proof-base64" [proofBase64: string, signerAddress: string, chainId: int] {
+export def test-proof-base64 [
+    proofBase64: string, # base64 encoded proof
+    signerAddress: string = "0x0000000000000000000000000000000000000000", # signer address as hex string
+    chainId: int = 901 # chain id, default to 901 for devnet
+    --verbose (-v) # verbose output for debugging
+] {
     cd $contract_repo
     $env.PROOF = $proofBase64 | str trim | decode base64 | encode hex
     $env.SIGNER_ADDRESS = $signerAddress
@@ -69,11 +74,17 @@ def "main test-proof-base64" [proofBase64: string, signerAddress: string, chainI
     log info $"Signer address: ($env.SIGNER_ADDRESS)"
     log info $"Chain ID: ($env.CHAIN_ID)"
 
-    forge test --match-test test_Proof -vvvv
+    let vflags = if $verbose { "-vvvv" } else { "" }
+    forge test --match-test test_Proof $vflags
 }
 
 # test base64 encoded SVM proof with prover contract
-def "main test-proof-base64-svm" [proofBase64: string, signerAddress: string, chainId: int] {
+export def test-proof-base64-svm [
+    proofBase64: string, # base64 encoded proof
+    signerAddress: string = "0x0000000000000000000000000000000000000000", # signer address as hex string
+    chainId: int = 901 # chain id, default to 901 for devnet
+    --verbose (-v) # verbose output for debugging
+] {
     cd $contract_repo
     $env.PROOF = $proofBase64 | str trim | decode base64 | encode hex
     $env.SIGNER_ADDRESS = $signerAddress
@@ -83,7 +94,8 @@ def "main test-proof-base64-svm" [proofBase64: string, signerAddress: string, ch
     log info $"Signer address: ($env.SIGNER_ADDRESS)"
     log info $"Chain ID: ($env.CHAIN_ID)"
 
-    forge test --match-test test_SvmProof -vvvv
+    let vflags = if $verbose { "-vvvv" } else { "" }
+    forge test --match-test test_SvmProof $vflags
 }
 
 ########################################################

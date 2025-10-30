@@ -5,9 +5,9 @@ use ./utils.nu
 const RAM_SIZE = 2GB
 const DISK_NAME = "PostgresRAM"
 const PG_VERSION = "16"
-const DISK_PATH = $"/Volumes/($DISK_NAME)"
+# path to the RAM disk which contains PostgreSQL data and other test files
+export const DISK_PATH = $"/Volumes/($DISK_NAME)"
 const PGDATA = $"($DISK_PATH)/pgdata"
-const CURRENT_SCRIPT = path self
 
 # PostgreSQL RAM Disk Manager - High-performance PostgreSQL on RAM disk
 #
@@ -131,7 +131,7 @@ export def status [] {
         }
     } else {
         print "❌ RAM disk not found at /Volumes/($DISK_NAME)"
-        print $"Run '($CURRENT_SCRIPT) start' to create it"
+        print $"Run 'start' to create it"
     }
 }
 

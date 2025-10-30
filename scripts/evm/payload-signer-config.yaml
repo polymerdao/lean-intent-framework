@@ -1,0 +1,12 @@
+chains:
+  - prefix: op
+    l2HttpPaths:
+      - http://localhost:8002
+    srcChainType: eth
+    attestorKey: "${PAYLOAD_SIGNER_ATTESTOR_KEY}"
+
+  - prefix: base
+    l2HttpPaths:
+      - http://localhost:8003
+    srcChainType: eth
+    attestorKey: "${PAYLOAD_SIGNER_ATTESTOR_KEY}"

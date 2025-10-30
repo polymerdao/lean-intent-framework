@@ -1,0 +1,7 @@
+chains:
+  - name: "op"
+    chain_id: 902
+    rpc_url: "http://localhost:8002"
+  - name: "base"
+    chain_id: 903
+    rpc_url: "http://localhost:8003"

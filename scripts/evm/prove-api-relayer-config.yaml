@@ -1,0 +1,34 @@
+routes:
+  - chain: op
+    type: proof-api
+  - chain: base
+    type: proof-api
+    preconfDepth: 100
+chains:
+  - name: op
+    type: opstack
+    endpoint: "http://localhost:8002"
+    sequencer: "${PAYLOAD_SIGNER_URL}"
+    blockTimeWait: 2s
+  - name: base
+    type: opstack
+    endpoint: "http://localhost:8003"
+    sequencer: "${PAYLOAD_SIGNER_URL}"
+    blockTimeWait: 3s
+
+global:
+  dispatchInterval: 2s
+  maxRetries: 10
+  queryTimeout: 20s
+  retryInterval: 2s
+  queue:
+    url: "postgresql://postgres@localhost:5432/test-db?sslmode=disable"
+    workers: 50
+    poolMaxConns: 75
+    poolMinConns: 25
+    poolConnectTimeout: 1s
+  db:
+    dsn: "postgresql://postgres@localhost:5432/test-db?sslmode=disable"
+  logger:
+    json: false
+    level: debug

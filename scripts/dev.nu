@@ -2,6 +2,7 @@ use std/log
 use std/assert 
 
 use ./db_service.nu 
+use ./db.nu 
 use ./utils.nu 
 
 export def main [] {
@@ -24,8 +25,14 @@ export const ProofApiConfig = {
 }
 
 # Start evm stack including chains, proof-api, payload-signer, and relayer
-export def "evm start" [] {
+export def "evm start" [
+    --preserve-db(-p) # do not reset the db, ie. previous proof jobs are preserved
+] {
     log info "Starting evm stack..."
+    if not $preserve_db {
+        db_service restart
+        db create-db --force
+    }
     let routines = utils chain-routines ...[
         (routine-start-evm-chains)
         ({start-proof-api} | utils make-routine "proof-api")

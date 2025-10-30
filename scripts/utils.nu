@@ -238,7 +238,7 @@ export def kill-job-processes [job_id: int, signal?:int = 15, --name:string = ""
     } 
 }
 
-# Kill a process by PID.
+# Kill a process by PID and its descendants
 # If the process is not killed after 10 attempts, log a warning.
 export def kill-process [pid: int, signal?:int = 15, --name:string = ""] {
     # Get a process and all its descendants
@@ -263,13 +263,12 @@ export def kill-process [pid: int, signal?:int = 15, --name:string = ""] {
     }
 
     let procs = get-procs
-    log debug $"Killing process: ($pid) with name: ($name) and its descendants: \n($procs|table)"
+    log debug $"Killing root process: pid:($pid), name:($name), ($procs | length) related processes: \n($procs.command | str join (char newline))"
     if ($procs | length) == 0 {
-        log warning $"Process may have terminated or not started. pid:[($pid)]:($name) and its descendants not found"
+        log warning $"Process may have terminated or not started. pid:[($pid)]:($name) not found"
         return
     } else {
-        log debug $"Killing ($procs | length) processes of pid [($pid)]:($name) and its descendants"
-        # log debug (get-procs | table)
+        log debug $"Killing ($procs | length) processes related to pid [($pid)]:($name)"
     }
     mut attempt = 0
     let max_attempts = 5
@@ -302,7 +301,11 @@ def safe-kill [procs: list<record>, signal?:int = 15] {
 # The condition is a closure that returns a boolean, or throws an error if the condition is not met.
 # The max_attempts is the maximum number of attempts to check the condition.
 # The interval is the time to wait between attempts.
-export def wait-until [testing_condition: closure, max_attempts: int = 10, interval: duration = 200ms] {
+export def wait-until [
+    testing_condition: closure, 
+    max_attempts: int = 10, 
+    interval: duration = 200ms
+]: nothing -> bool {
     mut attempt = 0
     while $attempt < $max_attempts {
         sleep $interval

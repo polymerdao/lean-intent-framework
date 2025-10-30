@@ -40,6 +40,50 @@ export def "evm start" [] {
     }
 }
 
+# Test evm stack
+export def "evm test" [] {
+    log info "Testing evm stack..."
+    let block = random int 1..50
+    evm submit-and-validate-proof 902 $block 0
+    log info "✅ Success cases passed"
+
+    # failure cases 
+    let bignum = 999999 + (random int 1..10000)
+    evm test-failure-proof "request block number too large" 902 $bignum 0
+    evm test-failure-proof "invalid global log index" 902 $block $bignum
+    log info "✅ Failure cases passed"
+}
+
+export def "evm submit-and-validate-proof" [chain_id:int, block_number:int, log_index:int] {
+    timeit {
+        let job_id = proofapi request-evm-log $chain_id $block_number $log_index
+        log info $"Submitted proof request for job_id: ($job_id)"
+        evm validate-proof $job_id
+    }
+}
+
+# Request an invalid proof and check the failure reason
+export def "evm test-failure-proof"  [err: string, chain_id:int, block_number:int, log_index:int] {
+    let job_id = proofapi request-evm-log $chain_id $block_number $log_index
+    let proof = proofapi query-proof $job_id --must-find
+    assert ($proof != null)
+    assert ($proof.failureReason =~ $err)
+}
+
+export def "evm validate-proof" [job_id:int] {
+    let sig =  "validateEvent(bytes calldata proof)(uint32 chainId, address emittingContract, bytes memory topics, bytes memory unindexedData)"
+    let prover_address = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+    let proof_str = proofapi get-hex-proof $job_id
+    let chain_url = "http://localhost:8002"
+    log info $"Validating EVM proof with EVM prover contract: ($prover_address) at ($chain_url)"
+    let out = cast call -r $chain_url $prover_address $sig $proof_str
+    let out_names = ["chainId", "emittingContract", "topics", "unindexedData"]
+    let out_record = $out | lines | zip $out_names | each { |pair|
+        { $pair.1: $pair.0 }
+     } | into record
+    log info $"✅ Validation output: \n($out_record | to json --indent 2)"
+}
+
 export def "start-proof-api" [] {
     log info "Starting proof-api..."
     cd ($root_dir | path join "repos/proof-api")
@@ -78,6 +122,94 @@ export def "evm start-relayer" [] {
             --config ($root_dir | path join "scripts/evm/prove-api-relayer-config.yaml")
         ] o+e> ($db_service.DISK_PATH | path join "relayer-evm.log") 
     }
+}
+
+# Call proofapi json rpc directly
+export def "proofapi raw" [method: string] {
+    let headers = ["X-Forwarded-For", "127.0.0.1"]
+    let api_key = $env.API_KEY? | default "47bfcc33-6d99-4f53-9626-130225131c16"
+    let headers = if not ($api_key | is-empty) {
+        $headers ++ ["Authorization", $"Bearer ($api_key)"]
+    }
+
+    let response = $in | utils jsonrpc $ProofApiConfig.url $method --headers $headers
+    
+    if $response.error? != null {
+        log error $"($response)"
+        return ($response.error)
+    }
+    $response.result
+}
+
+# Request an evm log proof from proof-api
+# Return job ID on success; or error on failure
+export def "proofapi request-evm-log" [
+    src_chain_id: int,          # Source chain ID
+    src_block_number: int,      # Source block number 
+    log_index: int,             # Log index
+] {
+    [{
+        srcChainId: $src_chain_id,
+        srcBlockNumber: $src_block_number,
+        globalLogIndex: $log_index
+    }] | proofapi raw "proof_request"
+}
+
+# Request a svm/Solana proof from proof-api
+export def "proofapi request-svm-proof" [
+    tx_signature: string, # Transaction signature
+    program_id: string, # ID of the program that emitted the log for dest chain to verify
+    src_chain_id: int = 2, # Solana chain ID
+] {
+    [{
+        srcChainId: $src_chain_id,
+        txSignature: $tx_signature,
+        programID: $program_id
+    }] | proofapi raw "proof_request"
+}
+
+# Query proof status by job ID
+# Return {status, jobID, proof, proofRequest, createdAt, updatedAt, failureReason}
+# or null if proof is not found
+export def "proofapi query-proof" [
+    job_id: int, # Job ID returned from proof request
+    max_attempts: int = 3, # maximum number of attempts to query proof before giving up
+    wait:duration = 200ms, # time to wait between attempts
+    --must-find(-m), # caller confirms the job_id is valid and wait until proof is found; useful for getting a previously submitted proof
+] {
+    let result = try { [$job_id] | proofapi raw "proof_queryJob" } catch { return null }
+    if $result != null and not $must_find {
+        return $result
+    }
+    sleep $wait # wait for proof request to be processed
+    utils wait-result {
+        let result = try { [$job_id] | proofapi raw "proof_queryJob" } catch { return null }
+        match $result.status? {
+            "not_found" => null
+            _ => $result
+        }
+    } $max_attempts $wait
+}
+
+# Get connected chains information
+export def "proofapi info-chains" [] {
+    [] | proofapi raw "info_getConnectedChains"
+}
+
+# Get proof encoded as hex string by job ID
+export def "proofapi get-hex-proof" [
+    job_id: int,                # Job ID returned from proof request
+    retry: int = 3,
+    wait:duration = 200ms
+] {
+    # proof is a base64 encoded 
+    let proof = proofapi query-proof $job_id --must-find
+    assert ($proof != null)  $"Proof not found for job_id: ($job_id)"
+    # convert base64 to hex
+    assert ($proof.proof != null) $"Proof error: ($proof)"
+    let proof_str = $proof.proof | decode base64 | encode hex
+    log debug $"Proof: 0x($proof_str)"
+    $proof_str
 }
 
 ########################################################

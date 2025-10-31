@@ -1,24 +1,27 @@
 // Find all our documentation at https://docs.near.org
-use near_sdk::{log, near};
+use near_sdk::{log, near, PanicOnDefault};
 
 // Define the contract structure
 #[near(contract_state)]
+#[derive(PanicOnDefault)]
 pub struct Contract {
     greeting: String,
-}
-
-// Define the default, which automatically initializes the contract
-impl Default for Contract {
-    fn default() -> Self {
-        Self {
-            greeting: "Hello".to_string(),
-        }
-    }
+    pub signer_addr: [u8; 20],
+    pub signer_chain_id: u64,
 }
 
 // Implement the contract structure
 #[near]
 impl Contract {
+    #[init]
+    pub fn new(signer_addr: [u8; 20], signer_chain_id: u64) -> Self {
+        Self {
+            greeting: "Hello".to_string(),
+            signer_addr,
+            signer_chain_id,
+        }
+    }
+
     // Public method - returns the greeting saved, defaulting to DEFAULT_GREETING
     pub fn get_greeting(&self) -> String {
         self.greeting.clone()
@@ -41,14 +44,14 @@ mod tests {
 
     #[test]
     fn get_default_greeting() {
-        let contract = Contract::default();
+        let contract = Contract::new([0; 20], 0);
         // this test did not call set_greeting so should return the default "Hello" greeting
         assert_eq!(contract.get_greeting(), "Hello");
     }
 
     #[test]
     fn set_then_get_greeting() {
-        let mut contract = Contract::default();
+        let mut contract = Contract::new([0; 20], 0);
         contract.set_greeting("howdy".to_string());
         assert_eq!(contract.get_greeting(), "changed: howdy");
     }

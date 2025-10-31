@@ -13,6 +13,10 @@ contract Deploy is Script {
     uint256 deployer = vm.envUint("PolymerDeployerPK");
     uint256 sequencerPK = vm.envUint("SequencerPK");
     address sequencerAddr = vm.addr(sequencerPK);
+    uint256 polymerEscrowPK = vm.envUint("PolymerEscrowPK");
+    uint256 swapperPK = vm.envUint("SwapperPK");
+    uint256 solverPK = vm.envUint("SolverPK");
+
     uint256 peptideChainId = 901;
 
     // Contracts to be deployed in order
@@ -35,6 +39,14 @@ contract Deploy is Script {
         erc20Token.approve(vm.addr(deployer), 100 ether);
         for (uint256 i = 1; i <= 100; i++) {
             erc20Token.transfer(vm.addr(i), i * 100);
+        }
+        vm.stopBroadcast();
+
+        vm.startBroadcast(swapperPK);
+        address escrowAddr = vm.addr(polymerEscrowPK);
+        for (uint256 i = 1; i <= 100; i++) {
+            bytes memory hash = abi.encodePacked(bytes32(i));
+            (bool _ok,) = escrowAddr.call{value: i * 0.001 ether}(hash);
         }
         vm.stopBroadcast();
 

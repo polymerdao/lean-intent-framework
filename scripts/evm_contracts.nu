@@ -114,6 +114,7 @@ def ensure-setup [] {
     ensure-forge-env
 }
 
+# Generate private keys and save it as .env file
 def ensure-testdata-init [] {
     if ($init_env | path exists) { return }
     # no error if it already exists
@@ -124,6 +125,9 @@ def ensure-testdata-init [] {
     let envItems = [
         $"PolymerDeployerPK=(get-private-key 0)",
         $"SequencerPK=(get-private-key 1)",
+        $"PolymerEscrowPK=(get-private-key 2)",
+        $"SwapperPK=(get-private-key 3)",
+        $"SolverPK=(get-private-key 4)",
     ]
     $envItems | save -f $init_env
 }

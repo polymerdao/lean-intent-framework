@@ -55,15 +55,28 @@ export def "evm test" [] {
     evm submit-and-validate-proof 902 $block 0
     log info "✅ Success cases passed"
 
-    # success evm tx cases 
-    let job_id = proofapi request-evm-tx 902 0x9b440e923e982c9f60f9f04b06619a413ac6fa23e6d0a999299a46e2b5486184
-    proofapi query-proof $job_id --must-find
-
     # failure evm log cases 
     let bignum = 999999 + (random int 1..10000)
     evm test-failure-proof "request log block number too large" 902 $bignum 0
     evm test-failure-proof "invalid global log index" 902 $block $bignum
     log info "✅ Failure cases passed"
+}
+
+# Test evm tx proof
+export def "evm test-evm-tx" [tx_hash: string = "0x9b440e923e982c9f60f9f04b06619a413ac6fa23e6d0a999299a46e2b5486184"] {
+    let job_id = proofapi request-evm-tx 902 $tx_hash
+    let resp = proofapi query-proof $job_id --must-find
+    assert ($resp != null) $"Proof not found for job_id: ($job_id)"
+    assert ($resp.status == "complete") $"Proof status is not complete: ($resp)"
+    log info $"✅ EVM tx proof validated successfully: ($resp)"
+
+    let proof = $resp.proof | decode base64 | encode hex | $"0x($in)"
+    let test_data_idr = $root_dir | path join "near/polymer-near/testdata"
+    mkdir $test_data_idr
+    let txs = {tx_hash: $tx_hash, proof: $proof}
+    let output = $test_data_idr | path join "evm-tx-proof.json"
+    $txs | to json --indent 2 | save $output
+    log info $"✅ EVM tx proof saved to: ($output)"
 }
 
 export def "evm submit-and-validate-proof" [chain_id:int, block_number:int, log_index:int] {

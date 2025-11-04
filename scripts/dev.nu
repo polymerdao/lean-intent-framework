@@ -162,6 +162,18 @@ export def "proofapi request-evm-log" [
     }] | proofapi raw "proof_request"
 }
 
+# Request an evm tx proof from proof-api
+# Return job ID on success; or error on failure
+export def "proofapi request-evm-tx" [
+    src_chain_id: int,
+    tx_hash: string,
+] {
+    [{
+        srcChainId: $src_chain_id,
+        txHash: $tx_hash
+    }] | proofapi raw "proof_request"
+}
+
 # Request a svm/Solana proof from proof-api
 export def "proofapi request-svm-proof" [
     tx_signature: string, # Transaction signature

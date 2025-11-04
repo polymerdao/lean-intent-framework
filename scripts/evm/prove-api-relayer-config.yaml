@@ -1,8 +1,8 @@
 routes:
   - chain: op
-    type: proof-api
+    type: prove-api
   - chain: base
-    type: proof-api
+    type: prove-api
     preconfDepth: 100
 chains:
   - name: op

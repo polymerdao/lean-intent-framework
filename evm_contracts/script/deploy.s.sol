@@ -57,8 +57,11 @@ contract Deploy is Script {
     function saveDeployedAddresses() internal {
         string memory path = "testdata/deployments.json";
 
-        vm.serializeAddress("", "Prover", address(prover));
+        vm.serializeAddress("", "ProverAddr", address(prover));
         vm.serializeAddress("", "SequencerAddr", vm.addr(sequencerPK));
+        vm.serializeAddress("", "EscrowAddr", vm.addr(polymerEscrowPK));
+        vm.serializeAddress("", "SwapperAddr", vm.addr(swapperPK));
+        vm.serializeAddress("", "SolverAddr", vm.addr(solverPK));
         vm.writeJson(vm.serializeAddress("", "ERC20Token", address(erc20Token)), path);
 
         console.log("Deployed addresses saved to", path);

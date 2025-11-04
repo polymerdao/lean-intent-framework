@@ -49,14 +49,19 @@ export def "evm start" [
 
 # Test evm stack
 export def "evm test" [] {
+    # success evm log cases 
     log info "Testing evm stack..."
     let block = random int 1..50
     evm submit-and-validate-proof 902 $block 0
     log info "✅ Success cases passed"
 
-    # failure cases 
+    # success evm tx cases 
+    let job_id = proofapi request-evm-tx 902 0x9b440e923e982c9f60f9f04b06619a413ac6fa23e6d0a999299a46e2b5486184
+    proofapi query-proof $job_id --must-find
+
+    # failure evm log cases 
     let bignum = 999999 + (random int 1..10000)
-    evm test-failure-proof "request block number too large" 902 $bignum 0
+    evm test-failure-proof "request log block number too large" 902 $bignum 0
     evm test-failure-proof "invalid global log index" 902 $block $bignum
     log info "✅ Failure cases passed"
 }
@@ -74,7 +79,7 @@ export def "evm test-failure-proof"  [err: string, chain_id:int, block_number:in
     let job_id = proofapi request-evm-log $chain_id $block_number $log_index
     let proof = proofapi query-proof $job_id --must-find
     assert ($proof != null)
-    assert ($proof.failureReason =~ $err)
+    assert ($proof.failureReason =~ $err) $"Failure reason mismatch: ($proof.failureReason) != ($err)"
 }
 
 export def "evm validate-proof" [job_id:int] {

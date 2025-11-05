@@ -73,9 +73,15 @@ export def "evm test-evm-tx" [tx_hash: string = "0x9b440e923e982c9f60f9f04b06619
     let proof = $resp.proof | decode base64 | encode hex | $"0x($in)"
     let test_data_idr = $root_dir | path join "near/polymer-near/testdata"
     mkdir $test_data_idr
-    let txs = {tx_hash: $tx_hash, proof: $proof}
+
+    # find tx from deploy results
+    let deploy_results = open ($root_dir | path join "evm_contracts/broadcast/deploy.s.sol/31337/run-latest.json")
+    let tx_found = try { $deploy_results.transactions | filter { $in.hash == $tx_hash } | first } 
+    assert ($tx_found != null) $"Tx ($tx_hash) not found in deploy results: ($deploy_results)"
+
+    let txs = {tx_hash: $tx_hash, tx: $tx_found.transaction, proof: $proof}
     let output = $test_data_idr | path join "evm-tx-proof.json"
-    $txs | to json --indent 2 | save $output
+    $txs | to json --indent 2 | save -f $output
     log info $"✅ EVM tx proof saved to: ($output)"
 }
 

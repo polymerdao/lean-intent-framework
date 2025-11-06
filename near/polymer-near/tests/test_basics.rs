@@ -1,4 +1,4 @@
-use serde_json::json;
+use near_sdk::serde_json::json;
 
 #[tokio::test]
 async fn test_contract_is_operational() -> Result<(), Box<dyn std::error::Error>> {

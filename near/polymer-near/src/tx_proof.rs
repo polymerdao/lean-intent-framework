@@ -1,18 +1,22 @@
+use alloy_primitives::{Bytes, U256};
 use near_sdk::{near, FunctionError};
+
+/// EVM hash type, bytes32, aka bits-256
+type EthHash = alloy_primitives::B256;
 
 #[near(serializers=[json])]
 pub struct EVMTxProofArgs {
-    pub state_root: [u8; 32],
-    pub signature: Vec<u8>,
+    pub state_root: EthHash,
+    pub signature: Bytes,
     pub chain_id: u32,
     pub peptide_height: u64,
     pub block_height: u64,
     pub tx_from: [u8; 20],
     pub tx_to: [u8; 20],
     pub tx_nonce: u64,
-    pub tx_value: [u8; 32],
-    pub tx_data: Vec<u8>,
-    pub proof: Vec<u8>,
+    pub tx_value: U256,
+    pub tx_data: Bytes,
+    pub proof: Bytes,
 }
 
 #[derive(Debug)]
@@ -32,10 +36,10 @@ impl FunctionError for ContractError {
 
 pub type Result<T> = core::result::Result<T, ContractError>;
 
-impl TryFrom<Vec<u8>> for EVMTxProofArgs {
+impl TryFrom<Bytes> for EVMTxProofArgs {
     type Error = ContractError;
 
-    fn try_from(value: Vec<u8>) -> Result<Self> {
+    fn try_from(value: Bytes) -> Result<Self> {
         // Minimum size: 32+65+4+8+8+20+20+8+32+4 = 201 bytes
         if value.len() < 201 {
             return Err(ContractError::InsufficientData);
@@ -117,19 +121,19 @@ impl TryFrom<Vec<u8>> for EVMTxProofArgs {
         offset += tx_data_len;
 
         // IAVL proof (remaining bytes)
-        let proof = value[offset..].to_vec();
+        let proof: Bytes = value.slice(offset..);
 
         Ok(Self {
-            state_root,
-            signature,
+            state_root: state_root.try_into().unwrap(),
+            signature: signature.try_into().unwrap(),
             chain_id,
             peptide_height,
             block_height,
             tx_from,
             tx_to,
             tx_nonce,
-            tx_value,
-            tx_data,
+            tx_value: U256::from_be_bytes(tx_value),
+            tx_data: tx_data.try_into().unwrap(),
             proof,
         })
     }
@@ -138,96 +142,40 @@ impl TryFrom<Vec<u8>> for EVMTxProofArgs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloy_primitives::{Bytes, U256, U64};
+    use near_sdk::serde::{Deserialize, Serialize};
     use near_sdk::serde_json;
 
-    fn hex_to_bytes(hex: &str) -> Vec<u8> {
-        let hex = hex.strip_prefix("0x").unwrap_or(hex);
-        (0..hex.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-            .collect()
+    #[derive(Debug, Serialize, Deserialize)]
+    struct TestTxData {
+        tx_hash: Bytes,
+        tx: Tx,
+        proof: Bytes,
     }
 
-    struct TestTxData<'a> {
-        proof: &'a str,
-        tx_from: &'a str,
-        tx_to: &'a str,
-        tx_value: &'a str,
-        tx_input: &'a str,
-        tx_nonce: &'a str,
-    }
-
-    impl<'a> TestTxData<'a> {
-        fn from_value(json: &'a serde_json::Value) -> Self {
-            let proof = json["proof"].as_str().expect("Missing proof field");
-
-            let tx = &json["tx"];
-            let tx_from = tx["from"].as_str().expect("Missing tx.from");
-            let tx_to = tx["to"].as_str().expect("Missing tx.to");
-            let tx_value = tx["value"].as_str().expect("Missing tx.value");
-            let tx_input = tx["input"].as_str().expect("Missing tx.input");
-            let tx_nonce = tx["nonce"].as_str().expect("Missing tx.nonce");
-
-            Self {
-                proof,
-                tx_from,
-                tx_to,
-                tx_value,
-                tx_input,
-                tx_nonce,
-            }
-        }
-
-        fn proof_bytes(&self) -> Vec<u8> {
-            hex_to_bytes(self.proof)
-        }
-
-        fn nonce(&self) -> u64 {
-            u64::from_str_radix(self.tx_nonce.strip_prefix("0x").unwrap(), 16)
-                .expect("Invalid nonce")
-        }
+    #[derive(Debug, Serialize, Deserialize)]
+    struct Tx {
+        from: Bytes,
+        to: Bytes,
+        value: U256,
+        input: Bytes,
+        nonce: U64,
     }
 
     #[test]
     fn test_decode_tx_proof() {
         let raw_data = std::fs::read_to_string("testdata/evm-tx-proof.json")
             .expect("Failed to read test data file");
-        let json: serde_json::Value =
-            serde_json::from_str(&raw_data).expect("Failed to parse JSON");
+        let json: TestTxData = serde_json::from_str(&raw_data).expect("Failed to parse JSON");
 
-        let test_data = TestTxData::from_value(&json);
-        let proof_bytes = test_data.proof_bytes();
+        let args = EVMTxProofArgs::try_from(json.proof).expect("Failed to decode proof");
 
-        let args = EVMTxProofArgs::try_from(proof_bytes).expect("Failed to decode proof");
-
-        // Verify decoded values match JSON data
-        assert_eq!(args.signature.len(), 65);
-
-        assert_eq!(
-            hex::encode(&args.tx_from),
-            test_data.tx_from.strip_prefix("0x").unwrap().to_lowercase()
-        );
-
-        assert_eq!(
-            hex::encode(&args.tx_to),
-            test_data.tx_to.strip_prefix("0x").unwrap().to_lowercase()
-        );
-
-        assert_eq!(args.tx_nonce, test_data.nonce());
-
-        assert_eq!(
-            hex::encode(&args.tx_value),
-            format!("{:0>64}", test_data.tx_value.strip_prefix("0x").unwrap())
-        );
-
-        assert_eq!(
-            hex::encode(&args.tx_data),
-            test_data
-                .tx_input
-                .strip_prefix("0x")
-                .unwrap()
-                .to_lowercase()
-        );
+        // assert_eq!(args.tx_hash(), json.tx_hash.as_ref());
+        assert_eq!(args.tx_from, json.tx.from.as_ref());
+        assert_eq!(args.tx_to, json.tx.to.as_ref());
+        assert_eq!(args.tx_nonce, json.tx.nonce.to::<u64>());
+        assert_eq!(args.tx_value, json.tx.value);
+        assert_eq!(args.tx_data, json.tx.input);
 
         // Verify proof is not empty
         assert!(!args.proof.is_empty());
@@ -235,7 +183,7 @@ mod tests {
 
     #[test]
     fn test_decode_insufficient_data() {
-        let short_data = vec![0u8; 100];
+        let short_data: Bytes = vec![0u8; 100].into();
         let result = EVMTxProofArgs::try_from(short_data);
         assert!(matches!(result, Err(ContractError::InsufficientData)));
     }

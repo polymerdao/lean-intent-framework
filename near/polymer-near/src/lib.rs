@@ -3,6 +3,7 @@ use near_sdk::{log, near, PanicOnDefault};
 
 mod tx_proof;
 
+use alloy_primitives::Bytes;
 use tx_proof::{EVMTxProofArgs, Result};
 
 // Define the contract structure
@@ -39,7 +40,7 @@ impl Contract {
 
     // validate evm tx proof
     #[handle_result]
-    pub fn validate_evm_tx_proof(&self, proof: Vec<u8>) -> Result<EVMTxProofArgs> {
+    pub fn validate_evm_tx_proof(&self, proof: Bytes) -> Result<EVMTxProofArgs> {
         EVMTxProofArgs::try_from(proof)
     }
 }

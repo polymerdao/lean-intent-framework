@@ -1,6 +1,10 @@
 // Find all our documentation at https://docs.near.org
 use near_sdk::{log, near, PanicOnDefault};
 
+mod tx_proof;
+
+use tx_proof::{EVMTxProofArgs, Result};
+
 // Define the contract structure
 #[near(contract_state)]
 #[derive(PanicOnDefault)]
@@ -31,6 +35,12 @@ impl Contract {
     pub fn set_greeting(&mut self, greeting: String) {
         log!("Saving greeting: {greeting}");
         self.greeting = format!("changed: {}", greeting);
+    }
+
+    // validate evm tx proof
+    #[handle_result]
+    pub fn validate_evm_tx_proof(&self, proof: Vec<u8>) -> Result<EVMTxProofArgs> {
+        EVMTxProofArgs::try_from(proof)
     }
 }
 

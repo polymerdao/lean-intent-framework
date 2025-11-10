@@ -62,8 +62,17 @@ export def "evm test" [] {
     log info "✅ Failure cases passed"
 }
 
-# Test evm tx proof
-export def "evm test-evm-tx" [tx_hash: string = "0x9b440e923e982c9f60f9f04b06619a413ac6fa23e6d0a999299a46e2b5486184"] {
+# Test evm tx proof and save test data for Near contract testing
+export def "evm test-evm-tx" [tx_hash?: string] {
+    # find tx from deploy results
+    let deploy_results = open ($root_dir | path join "evm_contracts/broadcast/deploy.s.sol/31337/run-latest.json")
+    let tx_hash = $tx_hash | default {
+        let txs = $deploy_results.transactions 
+        let index = random int 0..($txs | length)
+        let result = $txs | get $index | get hash
+        log info $"Randomly select tx at index: ($index): ($result)"
+        $result
+    }
     let job_id = proofapi request-evm-tx 902 $tx_hash
     let resp = proofapi query-proof $job_id --must-find
     assert ($resp != null) $"Proof not found for job_id: ($job_id)"
@@ -74,8 +83,6 @@ export def "evm test-evm-tx" [tx_hash: string = "0x9b440e923e982c9f60f9f04b06619
     let test_data_idr = $root_dir | path join "near/polymer-near/testdata"
     mkdir $test_data_idr
 
-    # find tx from deploy results
-    let deploy_results = open ($root_dir | path join "evm_contracts/broadcast/deploy.s.sol/31337/run-latest.json")
     let tx_found = try { $deploy_results.transactions | filter { $in.hash == $tx_hash } | first } 
     assert ($tx_found != null) $"Tx ($tx_hash) not found in deploy results: ($deploy_results)"
 
@@ -113,6 +120,15 @@ export def "evm validate-proof" [job_id:int] {
         { $pair.1: $pair.0 }
      } | into record
     log info $"✅ Validation output: \n($out_record | to json --indent 2)"
+}
+
+# Start evm chains in background
+export def "start-evm-chains" [] {
+    let chains_closure = routine-start-evm-chains
+    do $chains_closure { 
+        log info "Press Ctrl+D to stop evm chains"
+        cat 
+    }
 }
 
 export def "start-proof-api" [] {
@@ -285,7 +301,10 @@ def start-evm-anvil-chains [
     # load chain state for testing events
     let job_ids = $chains_config | each { |chain|
         let port = $chain.rpc_url | split column ':' | get ($in | columns | last) | first
-        job spawn { anvil --port $port --chain-id $chain.chain_id --block-time 1 --load-state $anvil_state_file }
+        job spawn { 
+            log debug ([anvil --port $port --chain-id $chain.chain_id --block-time 1 --load-state $anvil_state_file] | str join ' ')
+            anvil --port $port --chain-id $chain.chain_id --block-time 1 --load-state $anvil_state_file 
+        }
     }
     sleep 20ms
     log info $"Started ($chains_config | length) chains in background"

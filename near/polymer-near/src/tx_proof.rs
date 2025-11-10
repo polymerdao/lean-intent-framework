@@ -40,7 +40,7 @@ impl TryFrom<Bytes> for EVMTxProofArgs {
     type Error = ContractError;
 
     fn try_from(value: Bytes) -> Result<Self> {
-        // Minimum size: 32+65+4+8+8+20+20+8+32+4 = 201 bytes
+        // Minimum size: 32+65+4+100 = 201 bytes (state_root + signature + offset + min eth_tx)
         if value.len() < 201 {
             return Err(ContractError::InsufficientData);
         }
@@ -56,72 +56,81 @@ impl TryFrom<Bytes> for EVMTxProofArgs {
         let signature = value[offset..offset + 65].to_vec();
         offset += 65;
 
-        // Chain ID (4 bytes, big endian)
-        let chain_id = u32::from_be_bytes(
-            value[offset..offset + 4]
-                .try_into()
-                .map_err(|_| ContractError::InsufficientData)?,
-        );
-        offset += 4;
-
-        // Peptide height (8 bytes, big endian)
-        let peptide_height = u64::from_be_bytes(
-            value[offset..offset + 8]
-                .try_into()
-                .map_err(|_| ContractError::InsufficientData)?,
-        );
-        offset += 8;
-
-        // Block height (8 bytes, big endian)
-        let block_height = u64::from_be_bytes(
-            value[offset..offset + 8]
-                .try_into()
-                .map_err(|_| ContractError::InsufficientData)?,
-        );
-        offset += 8;
-
-        // Tx from (20 bytes)
-        let mut tx_from = [0u8; 20];
-        tx_from.copy_from_slice(&value[offset..offset + 20]);
-        offset += 20;
-
-        // Tx to (20 bytes)
-        let mut tx_to = [0u8; 20];
-        tx_to.copy_from_slice(&value[offset..offset + 20]);
-        offset += 20;
-
-        // Tx nonce (8 bytes, big endian)
-        let tx_nonce = u64::from_be_bytes(
-            value[offset..offset + 8]
-                .try_into()
-                .map_err(|_| ContractError::InsufficientData)?,
-        );
-        offset += 8;
-
-        // Tx value (32 bytes)
-        let mut tx_value = [0u8; 32];
-        tx_value.copy_from_slice(&value[offset..offset + 32]);
-        offset += 32;
-
-        // Tx data length (4 bytes, big endian)
-        let tx_data_len = u32::from_be_bytes(
+        // IAVL proof start offset (4 bytes, big endian)
+        let iavl_proof_start_offset = u32::from_be_bytes(
             value[offset..offset + 4]
                 .try_into()
                 .map_err(|_| ContractError::InsufficientData)?,
         ) as usize;
         offset += 4;
 
-        // Check if we have enough data for tx_data and proof
-        if value.len() < offset + tx_data_len {
+        // Validate IAVL proof start offset
+        if iavl_proof_start_offset > value.len() {
             return Err(ContractError::InsufficientData);
         }
 
-        // Tx data (variable length)
-        let tx_data = value[offset..offset + tx_data_len].to_vec();
-        offset += tx_data_len;
+        // ETH TX section (from offset to iavl_proof_start_offset)
+        let eth_tx_bytes = &value[offset..iavl_proof_start_offset];
 
-        // IAVL proof (remaining bytes)
-        let proof: Bytes = value.slice(offset..);
+        // Minimum eth_tx size: 8+8+4+20+20+8+32 = 100 bytes
+        if eth_tx_bytes.len() < 100 {
+            return Err(ContractError::InsufficientData);
+        }
+
+        let mut eth_offset = 0;
+
+        // Chain ID (8 bytes, big endian)
+        let chain_id = u64::from_be_bytes(
+            eth_tx_bytes[eth_offset..eth_offset + 8]
+                .try_into()
+                .map_err(|_| ContractError::InsufficientData)?,
+        ) as u32;
+        eth_offset += 8;
+
+        // Block height (8 bytes, big endian)
+        let block_height = u64::from_be_bytes(
+            eth_tx_bytes[eth_offset..eth_offset + 8]
+                .try_into()
+                .map_err(|_| ContractError::InsufficientData)?,
+        );
+        eth_offset += 8;
+
+        // Tx index (4 bytes, big endian) - stored as peptide_height for compatibility
+        let peptide_height = u32::from_be_bytes(
+            eth_tx_bytes[eth_offset..eth_offset + 4]
+                .try_into()
+                .map_err(|_| ContractError::InsufficientData)?,
+        ) as u64;
+        eth_offset += 4;
+
+        // Tx from (20 bytes)
+        let mut tx_from = [0u8; 20];
+        tx_from.copy_from_slice(&eth_tx_bytes[eth_offset..eth_offset + 20]);
+        eth_offset += 20;
+
+        // Tx to (20 bytes)
+        let mut tx_to = [0u8; 20];
+        tx_to.copy_from_slice(&eth_tx_bytes[eth_offset..eth_offset + 20]);
+        eth_offset += 20;
+
+        // Tx nonce (8 bytes, big endian)
+        let tx_nonce = u64::from_be_bytes(
+            eth_tx_bytes[eth_offset..eth_offset + 8]
+                .try_into()
+                .map_err(|_| ContractError::InsufficientData)?,
+        );
+        eth_offset += 8;
+
+        // Tx value (32 bytes)
+        let mut tx_value = [0u8; 32];
+        tx_value.copy_from_slice(&eth_tx_bytes[eth_offset..eth_offset + 32]);
+        eth_offset += 32;
+
+        // Tx data (remaining bytes in eth_tx section)
+        let tx_data = eth_tx_bytes[eth_offset..].to_vec();
+
+        // IAVL proof (remaining bytes from iavl_proof_start_offset)
+        let proof: Bytes = value.slice(iavl_proof_start_offset..);
 
         Ok(Self {
             state_root: state_root.try_into().unwrap(),

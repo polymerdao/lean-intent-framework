@@ -39,6 +39,11 @@ export def generate-dump-state [] {
     }
 }
 
+# Load env vars as a record, same as the one used by forge cmds
+export def get-env [] {
+    open $forge_env | lines | split column '=' | transpose --header-row --as-record
+}
+
 # Clean up testdata and env file, same as a fresh start.
 export def clean [] {
     cd $contract_repo

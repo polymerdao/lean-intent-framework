@@ -86,7 +86,10 @@ export def "evm test-evm-tx" [tx_hash?: string] {
     let tx_found = try { $deploy_results.transactions | filter { $in.hash == $tx_hash } | first } 
     assert ($tx_found != null) $"Tx ($tx_hash) not found in deploy results: ($deploy_results)"
 
-    let txs = {tx_hash: $tx_hash, tx: $tx_found.transaction, proof: $proof}
+    let receipt_found = try { $deploy_results.receipts | filter { $in.transactionHash == $tx_hash } | first } 
+    let tx_out = $tx_found.transaction | upsert tx_index $receipt_found.transactionIndex 
+
+    let txs = {tx_hash: $tx_hash, tx: $tx_out, proof: $proof}
     let output = $test_data_idr | path join "evm-tx-proof.json"
     $txs | to json --indent 2 | save -f $output
     log info $"✅ EVM tx proof saved to: ($output)"

@@ -40,8 +40,9 @@ impl Contract {
 
     // validate evm tx proof
     #[handle_result]
-    pub fn validate_evm_tx_proof(&self, proof: Bytes) -> Result<EVMTxProofArgs> {
-        EVMTxProofArgs::try_from(proof)
+    pub fn validate_evm_tx_proof(&self, proof: Vec<u8>) -> Result<()> {
+        let args = EVMTxProofArgs::try_from(Bytes::from(proof))?;
+        args.verify_tx(self.signer_chain_id, &self.signer_addr)
     }
 }
 

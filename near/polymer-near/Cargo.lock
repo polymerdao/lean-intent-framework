@@ -2869,6 +2869,7 @@ name = "polymer-near"
 version = "0.1.0"
 dependencies = [
  "alloy-primitives",
+ "k256",
  "near-sdk",
  "near-workspaces",
  "serde",

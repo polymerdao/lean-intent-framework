@@ -1,10 +1,10 @@
 use alloy_primitives::{keccak256, Bytes, U256};
-use near_sdk::{env::sha256, near, FunctionError};
+use near_sdk::{env::sha256, FunctionError};
+use k256::ecdsa::{RecoveryId, Signature as K256Signature, VerifyingKey};
 
 /// EVM hash type, bytes32, aka bits-256
 type EthHash = alloy_primitives::B256;
 
-#[near(serializers=[json])]
 #[derive(Debug)]
 pub struct EVMTxProofArgs {
     pub state_root: EthHash,
@@ -29,6 +29,7 @@ pub enum ContractError {
     InvalidProof,
     InsufficientData,
     InvalidMembershipProof(VerifyMembershipError),
+    InvalidSignature,
 }
 
 impl FunctionError for ContractError {
@@ -37,6 +38,7 @@ impl FunctionError for ContractError {
             ContractError::InvalidProof => panic!("Invalid proof"),
             ContractError::InsufficientData => panic!("Insufficient data"),
             ContractError::InvalidMembershipProof(error) => error.panic(),
+            ContractError::InvalidSignature => panic!("Invalid signature"),
         }
     }
 }
@@ -170,15 +172,20 @@ impl EVMTxProofArgs {
         EthHash::from(hash_vec)
     }
 
-    pub fn verify_tx(&self) -> Result<()> {
+    pub fn verify_tx(&self, signer_chain_id: u64, signer_address: &[u8; 20]) -> Result<()> {
         let key = format!(
             "chain/{}/storedTxs/{}/{}/{}",
             self.chain_id, "proof_api", self.block_height, self.tx_index,
         );
         println!("key: {}", key);
         println!("EvmTxProofArgs: {:?}", self);
+
+        // verify derived tx hash is committed to IAVL merkle tree with correct state root
         let value = self.derive_tx_hash();
-        verify_membership(&self.state_root, key.as_bytes(), &value, &self.proof)
+        verify_membership(&self.state_root, key.as_bytes(), &value, &self.proof)?;
+
+        // verify state root is signed correctly by the signer
+        verify_signature(&self.state_root, signer_chain_id, &self.signature, signer_address)
     }
 }
 
@@ -273,6 +280,82 @@ pub fn verify_membership(
     Ok(())
 }
 
+/// Construct payload for signing per opstack signer specs
+/// Matches getSignedDataForPayload in evm_test.go
+fn get_signed_data_for_payload(root_hash: &[u8; 32], chain_id: u64) -> [u8; 32] {
+    let mut buf = Vec::with_capacity(96);
+
+    // Add 32 zero bytes (empty hash)
+    buf.extend_from_slice(&[0u8; 32]);
+
+    // Add chain ID as 32 bytes (big endian)
+    let mut chain_id_bytes = [0u8; 32];
+    chain_id_bytes[24..32].copy_from_slice(&chain_id.to_be_bytes());
+    buf.extend_from_slice(&chain_id_bytes);
+
+    // Create payload: root_hash (32 bytes) + height (8 bytes, always 0)
+    let mut payload = Vec::with_capacity(40);
+    payload.extend_from_slice(root_hash);
+    payload.extend_from_slice(&[0u8; 8]); // height is always 0 (deprecated peptide height)
+
+    // Add keccak256 of payload
+    let payload_hash = keccak256(&payload);
+    buf.extend_from_slice(payload_hash.as_slice());
+
+    // Return keccak256 of the entire buffer
+    let final_hash = keccak256(&buf);
+    final_hash.into()
+}
+
+/// Verify signature matches expected signer address with payload of {root hash, chain ID}
+/// NOTE: signature bytes are expected to have EVM special v offset (27/28)
+fn verify_signature(
+    root_hash: &[u8; 32],
+    signer_chain_id: u64,
+    signature: &[u8],
+    expected_signer_address: &[u8; 20],
+) -> Result<()> {
+    if signature.len() != 65 {
+        return Err(ContractError::InvalidSignature);
+    }
+
+    // Check v value is valid (27 or 28 for EVM compatibility)
+    let v = signature[64];
+    if v != 27 && v != 28 {
+        return Err(ContractError::InvalidSignature);
+    }
+
+    // Construct the signed payload
+    let signed_payload = get_signed_data_for_payload(root_hash, signer_chain_id);
+
+    // Prepare signature with v adjusted for recovery (0 or 1)
+    let mut sig_bytes = [0u8; 65];
+    sig_bytes[..64].copy_from_slice(&signature[..64]);
+    sig_bytes[64] = v - 27; // reverse evm special v offset
+
+    let recovery_id = RecoveryId::try_from(sig_bytes[64])
+        .map_err(|_| ContractError::InvalidSignature)?;
+
+    let signature_obj = K256Signature::try_from(&sig_bytes[..64])
+        .map_err(|_| ContractError::InvalidSignature)?;
+
+    let recovered_key = VerifyingKey::recover_from_prehash(&signed_payload, &signature_obj, recovery_id)
+        .map_err(|_| ContractError::InvalidSignature)?;
+
+    // Convert public key to Ethereum address (keccak256 hash of public key, take last 20 bytes)
+    let pub_key_bytes = recovered_key.to_encoded_point(false);
+    let pub_key_uncompressed = &pub_key_bytes.as_bytes()[1..]; // Skip the 0x04 prefix
+    let address_hash = keccak256(pub_key_uncompressed);
+    let recovered_address = &address_hash.as_slice()[12..32]; // Take last 20 bytes
+
+    // Compare recovered address with expected signer address
+    if recovered_address != expected_signer_address {
+        return Err(ContractError::InvalidSignature);
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,6 +368,7 @@ mod tests {
         tx_hash: Bytes,
         tx: Tx,
         proof: Bytes,
+        signer_address: Bytes,
     }
 
     #[derive(Debug, Serialize, Deserialize)]
@@ -334,6 +418,10 @@ mod tests {
 
         let args = EVMTxProofArgs::try_from(json.proof).expect("Failed to decode proof");
 
+        // Get the signer address from test data
+        let signer_address: [u8; 20] = json.signer_address.as_ref().try_into()
+            .expect("Invalid signer address length");
+
         // Test the zero-copy derive_tx_hash implementation
         let tx_hash = args.derive_tx_hash();
 
@@ -343,8 +431,11 @@ mod tests {
         println!("Derived tx hash: 0x{}", hex::encode(tx_hash));
         println!("State root: {}", args.state_root);
 
-        args.verify_tx().expect("Failed to verify tx proof");
+        // This signer chain ID must be the same as the chainID in ProverV2 contract (901)
+        let signer_chain_id = 901u64;
 
-        // TODO: verify tx signer too once we add it to test data
+        args.verify_tx(signer_chain_id, &signer_address).expect("Failed to verify tx proof");
+
+        println!("Signature verification passed!");
     }
 }

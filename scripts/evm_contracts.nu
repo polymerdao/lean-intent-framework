@@ -110,7 +110,7 @@ export def test-proof-base64-svm [
 def start-chain [] {
     job spawn { 
         log info $"Start chain: anvil --dump-state ($anvil_state_file)"
-        anvil --dump-state $anvil_state_file 
+        anvil --chain-id 902 --dump-state $anvil_state_file 
     }
 }
 

@@ -64,8 +64,9 @@ export def "evm test" [] {
 
 # Test evm tx proof and save test data for Near contract testing
 export def "evm test-evm-tx" [tx_hash?: string] {
+    let test_chain_id = 902
     # find tx from deploy results
-    let deploy_results = open ($root_dir | path join "evm_contracts/broadcast/deploy.s.sol/31337/run-latest.json")
+    let deploy_results = open ($root_dir | path join $"evm_contracts/broadcast/deploy.s.sol/($test_chain_id)/run-latest.json")
     let tx_hash = $tx_hash | default {
         let txs = $deploy_results.transactions 
         let index = random int 0..($txs | length)
@@ -73,7 +74,7 @@ export def "evm test-evm-tx" [tx_hash?: string] {
         log info $"Randomly select tx at index: ($index): ($result)"
         $result
     }
-    let job_id = proofapi request-evm-tx 902 $tx_hash
+    let job_id = proofapi request-evm-tx $test_chain_id $tx_hash
     let resp = proofapi query-proof $job_id --must-find
     assert ($resp != null) $"Proof not found for job_id: ($job_id)"
     assert ($resp.status == "complete") $"Proof status is not complete: ($resp)"

@@ -1,6 +1,8 @@
-use alloy_primitives::{keccak256, Bytes, U256};
-use near_sdk::{env::sha256, FunctionError};
+use std::fmt::Display;
+
+use alloy_primitives::{Bytes, U256, keccak256};
 use k256::ecdsa::{RecoveryId, Signature as K256Signature, VerifyingKey};
+use near_sdk::{FunctionError, env::sha256};
 
 /// EVM hash type, bytes32, aka bits-256
 type EthHash = alloy_primitives::B256;
@@ -30,6 +32,13 @@ pub enum ContractError {
     InsufficientData,
     InvalidMembershipProof(VerifyMembershipError),
     InvalidSignature,
+    InvalidPayload,
+}
+
+impl Display for ContractError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self)
+    }
 }
 
 impl FunctionError for ContractError {
@@ -39,6 +48,7 @@ impl FunctionError for ContractError {
             ContractError::InsufficientData => panic!("Insufficient data"),
             ContractError::InvalidMembershipProof(error) => error.panic(),
             ContractError::InvalidSignature => panic!("Invalid signature"),
+            ContractError::InvalidPayload => panic!("Invalid payload"),
         }
     }
 }
@@ -185,7 +195,12 @@ impl EVMTxProofArgs {
         verify_membership(&self.state_root, key.as_bytes(), &value, &self.proof)?;
 
         // verify state root is signed correctly by the signer
-        verify_signature(&self.state_root, signer_chain_id, &self.signature, signer_address)
+        verify_signature(
+            &self.state_root,
+            signer_chain_id,
+            &self.signature,
+            signer_address,
+        )
     }
 }
 
@@ -333,14 +348,15 @@ fn verify_signature(
     sig_bytes[..64].copy_from_slice(&signature[..64]);
     sig_bytes[64] = v - 27; // reverse evm special v offset
 
-    let recovery_id = RecoveryId::try_from(sig_bytes[64])
-        .map_err(|_| ContractError::InvalidSignature)?;
+    let recovery_id =
+        RecoveryId::try_from(sig_bytes[64]).map_err(|_| ContractError::InvalidSignature)?;
 
-    let signature_obj = K256Signature::try_from(&sig_bytes[..64])
-        .map_err(|_| ContractError::InvalidSignature)?;
+    let signature_obj =
+        K256Signature::try_from(&sig_bytes[..64]).map_err(|_| ContractError::InvalidSignature)?;
 
-    let recovered_key = VerifyingKey::recover_from_prehash(&signed_payload, &signature_obj, recovery_id)
-        .map_err(|_| ContractError::InvalidSignature)?;
+    let recovered_key =
+        VerifyingKey::recover_from_prehash(&signed_payload, &signature_obj, recovery_id)
+            .map_err(|_| ContractError::InvalidSignature)?;
 
     // Convert public key to Ethereum address (keccak256 hash of public key, take last 20 bytes)
     let pub_key_bytes = recovered_key.to_encoded_point(false);
@@ -359,7 +375,7 @@ fn verify_signature(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::{Bytes, U256, U32, U64};
+    use alloy_primitives::{Bytes, U32, U64, U256};
     use near_sdk::serde::{Deserialize, Serialize};
     use near_sdk::serde_json;
 
@@ -419,7 +435,10 @@ mod tests {
         let args = EVMTxProofArgs::try_from(json.proof).expect("Failed to decode proof");
 
         // Get the signer address from test data
-        let signer_address: [u8; 20] = json.signer_address.as_ref().try_into()
+        let signer_address: [u8; 20] = json
+            .signer_address
+            .as_ref()
+            .try_into()
             .expect("Invalid signer address length");
 
         // Test the zero-copy derive_tx_hash implementation
@@ -434,7 +453,8 @@ mod tests {
         // This signer chain ID must be the same as the chainID in ProverV2 contract (901)
         let signer_chain_id = 901u64;
 
-        args.verify_tx(signer_chain_id, &signer_address).expect("Failed to verify tx proof");
+        args.verify_tx(signer_chain_id, &signer_address)
+            .expect("Failed to verify tx proof");
 
         println!("Signature verification passed!");
     }

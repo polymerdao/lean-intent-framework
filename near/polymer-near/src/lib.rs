@@ -1,14 +1,11 @@
-// Find all our documentation at https://docs.near.org
-use near_sdk::{env, log, near, serde_json, AccountId, Gas, NearToken, PanicOnDefault};
+use alloy_primitives::Bytes;
+use near_sdk::{AccountId, Gas, NearToken, PanicOnDefault, env, log, near, serde_json};
+use tx_proof::{EVMTxProofArgs, Result};
 
+mod mpc;
 mod tx_proof;
 
-use alloy_primitives::Bytes;
-use mpc_contract::primitives::{
-    domain::DomainId,
-    signature::{Payload, SignRequestArgs},
-};
-use tx_proof::{EVMTxProofArgs, Result};
+use mpc::{DomainId, Payload, SignRequestArgs};
 
 // Define the contract structure
 #[near(contract_state)]
@@ -52,7 +49,8 @@ impl Contract {
     }
 
     #[handle_result]
-    pub fn settle(&self, proof: Vec<u8>) {
+    #[payable]
+    pub fn settle(&mut self, proof: Vec<u8>) {
         let args =
             EVMTxProofArgs::try_from(Bytes::from(proof)).expect("Failed to decode evm tx proof");
         args.verify_tx(self.signer_chain_id, &self.signer_addr)

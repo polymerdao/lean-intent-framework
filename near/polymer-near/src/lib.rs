@@ -1,9 +1,13 @@
 // Find all our documentation at https://docs.near.org
-use near_sdk::{log, near, PanicOnDefault};
+use near_sdk::{env, log, near, serde_json, AccountId, Gas, NearToken, PanicOnDefault};
 
 mod tx_proof;
 
 use alloy_primitives::Bytes;
+use mpc_contract::primitives::{
+    domain::DomainId,
+    signature::{Payload, SignRequestArgs},
+};
 use tx_proof::{EVMTxProofArgs, Result};
 
 // Define the contract structure
@@ -13,17 +17,19 @@ pub struct Contract {
     greeting: String,
     pub signer_addr: [u8; 20],
     pub signer_chain_id: u64,
+    pub mpc_account: AccountId,
 }
 
 // Implement the contract structure
 #[near]
 impl Contract {
     #[init]
-    pub fn new(signer_addr: [u8; 20], signer_chain_id: u64) -> Self {
+    pub fn new(signer_addr: [u8; 20], signer_chain_id: u64, mpc_account: AccountId) -> Self {
         Self {
             greeting: "Hello".to_string(),
             signer_addr,
             signer_chain_id,
+            mpc_account,
         }
     }
 
@@ -44,6 +50,28 @@ impl Contract {
         let args = EVMTxProofArgs::try_from(Bytes::from(proof))?;
         args.verify_tx(self.signer_chain_id, &self.signer_addr)
     }
+
+    #[handle_result]
+    pub fn settle(&self, proof: Vec<u8>) {
+        let args =
+            EVMTxProofArgs::try_from(Bytes::from(proof)).expect("Failed to decode evm tx proof");
+        args.verify_tx(self.signer_chain_id, &self.signer_addr)
+            .expect("Failed to verify evm tx proof");
+        let req = SignRequestArgs {
+            payload_v2: Some(Payload::from_legacy_ecdsa(args.tx_value.to_be_bytes())),
+            path: "".to_string(),
+            domain_id: Some(DomainId::legacy_ecdsa_id()),
+            ..Default::default()
+        };
+        let promise = env::promise_create(
+            self.mpc_account.clone(),
+            "sign",
+            serde_json::to_vec(&req).unwrap().as_slice(),
+            NearToken::from_yoctonear(1),
+            Gas::from_tgas(1),
+        );
+        env::promise_return(promise);
+    }
 }
 
 /*
@@ -56,14 +84,14 @@ mod tests {
 
     #[test]
     fn get_default_greeting() {
-        let contract = Contract::new([0; 20], 0);
+        let contract = Contract::new([0; 20], 0, "mpc.test.near".parse().unwrap());
         // this test did not call set_greeting so should return the default "Hello" greeting
         assert_eq!(contract.get_greeting(), "Hello");
     }
 
     #[test]
     fn set_then_get_greeting() {
-        let mut contract = Contract::new([0; 20], 0);
+        let mut contract = Contract::new([0; 20], 0, "mpc.test.near".parse().unwrap());
         contract.set_greeting("howdy".to_string());
         assert_eq!(contract.get_greeting(), "changed: howdy");
     }

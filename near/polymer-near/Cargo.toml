@@ -40,6 +40,7 @@ near-sdk = "5.16"
 alloy-primitives = { version = "1.4.1", features = ["default", "serde"] }
 serde = { version = "1", features = ["derive"] }
 k256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+mpc-contract = { git = "https://github.com/near/mpc.git", rev = "3373b6b" }
 
 [dev-dependencies]
 near-sdk = { version = "5.16", features = ["unit-testing"] }

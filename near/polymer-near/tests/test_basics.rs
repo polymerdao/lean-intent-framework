@@ -1,53 +1,98 @@
 use alloy_primitives::{Bytes, U32, U64, U256};
-use near_sdk::Gas;
 use near_sdk::serde::{Deserialize, Serialize};
 use near_sdk::serde_json::{self, json};
+use near_workspaces::{Account, Contract, Worker};
+use tokio::sync::OnceCell;
 
-#[tokio::test]
-async fn test_contract_is_operational() -> Result<(), Box<dyn std::error::Error>> {
-    let contract_wasm = near_workspaces::compile_project("./").await?;
+static CONTRACT_WASM: OnceCell<Vec<u8>> = OnceCell::const_new();
 
-    test_basics_on(&contract_wasm).await?;
-    test_validate_evm_tx_proof(&contract_wasm).await?;
-    Ok(())
+async fn get_contract_wasm() -> &'static [u8] {
+    CONTRACT_WASM
+        .get_or_init(|| async {
+            near_workspaces::compile_project("./")
+                .await
+                .expect("Failed to compile contract")
+        })
+        .await
+        .as_slice()
 }
 
-async fn test_basics_on(contract_wasm: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
-    let sandbox = near_workspaces::sandbox().await?;
+struct Workspace {
+    #[allow(dead_code)]
+    sandbox: Worker<near_workspaces::network::Sandbox>,
+    user_account: Account,
+    mpc_account: Account,
+    contract: Contract,
+}
 
-    let user_account = sandbox.dev_create_account().await?;
-    let mpc_account = sandbox.dev_create_account().await?;
-    let contract = user_account.deploy(contract_wasm).await?.unwrap();
+impl Workspace {
+    async fn basic() -> Result<Self, Box<dyn std::error::Error>> {
+        let contract_wasm = get_contract_wasm().await;
+        let sandbox = near_workspaces::sandbox().await?;
+
+        let user_account = sandbox.dev_create_account().await?;
+        let mpc_account = sandbox.dev_create_account().await?;
+        let contract = user_account.deploy(contract_wasm).await?.unwrap();
+
+        Ok(Self {
+            sandbox,
+            user_account,
+            mpc_account,
+            contract,
+        })
+    }
+}
+
+trait ExecutionFinalResultExt {
+    fn assert_success(&self);
+    fn assert_failure(&self);
+}
+
+impl ExecutionFinalResultExt for near_workspaces::result::ExecutionFinalResult {
+    fn assert_success(&self) {
+        assert!(
+            self.is_success(),
+            "{:#?}",
+            self.clone().into_result().unwrap_err()
+        );
+    }
+    fn assert_failure(&self) {
+        assert!(
+            self.is_failure(),
+            "{:#?}",
+            self.clone().into_result().unwrap_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_basics_on() -> Result<(), Box<dyn std::error::Error>> {
+    let ws = Workspace::basic().await?;
 
     // init the contract
     let signer_addr = [0u8; 20];
-    let init_outcome = user_account
-        .call(contract.id(), "new")
-        .args_json(json!({"signer_addr": signer_addr, "signer_chain_id": 0u64, "mpc_account": mpc_account.id()}))
+    ws.user_account
+        .call(ws.contract.id(), "new")
+        .args_json(json!({"signer_addr": signer_addr, "signer_chain_id": 0u64, "mpc_account": ws.mpc_account.id()}))
         .transact()
-        .await?;
-    assert!(
-        init_outcome.is_success(),
-        "{:#?}",
-        init_outcome.into_result().unwrap_err()
-    );
+        .await?.assert_success();
 
-    println!("user account id: {}", user_account.id());
-    println!("polymer account id: {}", contract.id());
-    println!("mpc account id: {}", mpc_account.id());
+    println!("user account id: {}", ws.user_account.id());
+    println!("polymer account id: {}", ws.contract.id());
+    println!("mpc account id: {}", ws.mpc_account.id());
 
-    let outcome = user_account
-        .call(contract.id(), "set_greeting")
+    ws.user_account
+        .call(ws.contract.id(), "set_greeting")
         .args_json(json!({"greeting": "Hello World!"}))
         .transact()
-        .await?;
-    assert!(
-        outcome.is_success(),
-        "{:#?}",
-        outcome.into_result().unwrap_err()
-    );
+        .await?
+        .assert_success();
 
-    let user_message_outcome = contract.view("get_greeting").args_json(json!({})).await?;
+    let user_message_outcome = ws
+        .contract
+        .view("get_greeting")
+        .args_json(json!({}))
+        .await?;
     assert_eq!(
         user_message_outcome.json::<String>()?,
         "changed: Hello World!"
@@ -56,48 +101,34 @@ async fn test_basics_on(contract_wasm: &[u8]) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
-async fn test_validate_evm_tx_proof(
-    contract_wasm: &[u8],
-) -> Result<(), Box<dyn std::error::Error>> {
-    let sandbox = near_workspaces::sandbox().await?;
-
-    let user_account = sandbox.dev_create_account().await?;
-    let mpc_account = sandbox.dev_create_account().await?;
-    let contract = user_account.deploy(contract_wasm).await?.unwrap();
+#[tokio::test]
+async fn test_validate_evm_tx_proof() -> Result<(), Box<dyn std::error::Error>> {
+    let ws = Workspace::basic().await?;
 
     // load evm tx proof
     let raw_data = std::fs::read("testdata/evm-tx-proof.json")?;
     let test_data: TestTxData = serde_json::from_slice(&raw_data)?;
 
     // init the contract
-    let init_outcome = user_account
-        .call(contract.id(), "new")
+    ws.user_account
+        .call(ws.contract.id(), "new")
         .args_json(json!({
             "signer_addr": test_data.signer_address.as_ref(),
             "signer_chain_id": 901u64,
-            "mpc_account": mpc_account.id()
+            "mpc_account": ws.mpc_account.id()
         }))
         .transact()
-        .await?;
-    assert!(
-        init_outcome.is_success(),
-        "{:#?}",
-        init_outcome.into_result().unwrap_err()
-    );
+        .await?
+        .assert_success();
 
     // validate evm tx proof
-    let validate_outcome = user_account
-        .call(contract.id(), "validate_evm_tx_proof")
+    ws.user_account
+        .call(ws.contract.id(), "validate_evm_tx_proof")
         .args_json(json!({"proof": test_data.proof.to_vec()}))
         .max_gas()
         .transact()
-        .await?;
-    assert!(
-        validate_outcome.is_success(),
-        "{:#?}",
-        validate_outcome.into_result().unwrap_err()
-    );
-    println!("validate_outcome: {:#?}", validate_outcome);
+        .await?
+        .assert_success();
 
     Ok(())
 }

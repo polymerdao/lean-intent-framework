@@ -1,0 +1,29 @@
+# Ways to run make file
+# nu -e 'overlay use --prefix make.nu' (enter an interactive shell session)
+# Then run `make` to see the help menu or `make {cmds}...` to run the commands
+# Or run `overlay use --prefix make.nu' to reload main script after `make.nu` or its deps are modified
+# Or run `exit` to exit the interactive shell session
+
+use std/log
+export use ../scripts/utils.nu 
+
+export-env {
+    set-env
+    main
+}
+
+export def main [] {
+    utils show-mod-help make "Task runner powered by Nushell"
+}
+
+def --env set-env [] {
+    $env.NU_LOG_LEVEL = "debug"
+}
+
+const mpc_dir = path self "./mpc"
+
+# Build the MPC contract and generate wasm artifact
+export def "mpc build" [] {
+    cd $mpc_dir
+    cargo near build non-reproducible-wasm --features abi --manifest-path crates/contract/Cargo.toml
+}

@@ -5,11 +5,10 @@
 # Or run `exit` to exit the interactive shell session
 
 use std/log
-export use ../scripts/utils.nu 
+use ../scripts/utils.nu 
 
 export-env {
     set-env
-    main
 }
 
 export def main [] {
@@ -18,6 +17,22 @@ export def main [] {
 
 def --env set-env [] {
     $env.NU_LOG_LEVEL = "debug"
+}
+
+const wd = path self "./polymer-near"
+
+# run integration tests
+export def "test" [
+    --verbose (-v) # show stdout
+    ...patterns: string  # test patterns can be test func names or file names
+] {
+    cd $wd
+    let patterns = $patterns | default [test_basics test_settle]
+    mut args = [cargo test --test ...$patterns]
+    if $verbose {
+        $args = $args ++ [-- --nocapture]
+    }
+    run-external ...$args
 }
 
 const mpc_dir = path self "./mpc"

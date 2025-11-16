@@ -84,10 +84,10 @@ export def "evm test-evm-tx" [tx_hash?: string] {
     let test_data_idr = $root_dir | path join "near/polymer-near/testdata"
     mkdir $test_data_idr
 
-    let tx_found = try { $deploy_results.transactions | filter { $in.hash == $tx_hash } | first } 
+    let tx_found = try { $deploy_results.transactions | where { $in.hash == $tx_hash } | first } 
     assert ($tx_found != null) $"Tx ($tx_hash) not found in deploy results: ($deploy_results)"
 
-    let receipt_found = try { $deploy_results.receipts | filter { $in.transactionHash == $tx_hash } | first } 
+    let receipt_found = try { $deploy_results.receipts | where { $in.transactionHash == $tx_hash } | first } 
     let tx_out = $tx_found.transaction | upsert tx_index $receipt_found.transactionIndex 
     let env_vars = evm_contracts get-env
 

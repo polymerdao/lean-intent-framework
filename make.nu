@@ -5,7 +5,7 @@
 # Or run `exit` to exit the interactive shell session
 
 use std/log
-export use scripts/utils.nu 
+use scripts/utils.nu 
 export use scripts/evm_contracts.nu 
 export use scripts/db_service.nu 
 export use scripts/db.nu 
@@ -14,7 +14,6 @@ export use scripts/dev.nu
 export-env {
     log info "[make.nu] export-env"
     set-env
-    main
 }
 
 export def main [] {

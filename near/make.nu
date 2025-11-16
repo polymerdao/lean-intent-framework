@@ -27,12 +27,18 @@ export def "test" [
     ...patterns: string  # test patterns can be test func names or file names
 ] {
     cd $wd
-    let patterns = $patterns | default [test_basics test_settle]
+    let patterns = if ($patterns | length) > 0 { $patterns } else { [test_basics test_settle] }
     mut args = [cargo test --test ...$patterns]
     if $verbose {
         $args = $args ++ [-- --nocapture]
     }
     run-external ...$args
+}
+
+# build polymer-near contract
+export def "build" [] {
+    cd $wd
+    cargo near build non-reproducible-wasm 
 }
 
 const mpc_dir = path self "./mpc"

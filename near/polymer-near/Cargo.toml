@@ -47,7 +47,9 @@ borsh = { version = "1.5.1", features = ["derive", "unstable__schema"] }
 near-sdk = { version = "5.16", features = ["unit-testing"] }
 near-workspaces = { version = "0.21", features = ["unstable"] }
 tokio = { version = "1.12.0", features = ["full"] }
-mpc-contract = { path = "../mpc/crates/contract" }
+mpc-contract = { path = "../mpc/crates/contract", features = ["test-utils"] }
+contract-interface = { path = "../mpc/crates/contract-interface" }
+rand = "0.8"
 
 [profile.release]
 codegen-units = 1

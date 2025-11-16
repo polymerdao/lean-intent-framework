@@ -3,6 +3,15 @@ use near_sdk::serde::{Deserialize, Serialize};
 use near_sdk::serde_json::{self, json};
 use near_workspaces::{Account, Contract, Worker};
 use tokio::sync::OnceCell;
+use mpc_contract::primitives::{
+    test_utils::bogus_ed25519_near_public_key,
+    domain::{DomainConfig, DomainId, SignatureScheme},
+    key_state::{AttemptId, EpochId, KeyForDomain, Keyset},
+    thresholds::{Threshold, ThresholdParameters},
+    participants::{ParticipantInfo, Participants},
+};
+use contract_interface::types as dtos;
+use k256::elliptic_curve::{Field, sec1::ToEncodedPoint};
 
 static CONTRACT_WASM: OnceCell<Vec<u8>> = OnceCell::const_new();
 static MPC_CONTRACT_WASM: OnceCell<Vec<u8>> = OnceCell::const_new();
@@ -21,7 +30,7 @@ async fn get_contract_wasm() -> &'static [u8] {
 async fn get_mpc_contract_wasm() -> &'static [u8] {
     MPC_CONTRACT_WASM
         .get_or_init(|| async {
-            std::fs::read("../mpc/target/wasm32-unknown-unknown/release-contract/mpc_contract.wasm")
+            std::fs::read("../mpc/target/near/mpc_contract/mpc_contract.wasm")
                 .expect("Failed to read mpc contract wasm")
         })
         .await
@@ -170,6 +179,67 @@ async fn test_validate_evm_tx_proof() -> Result<(), Box<dyn std::error::Error>> 
 #[tokio::test]
 async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
     let ws = Workspace::with_mpc().await?;
+    let mpc_contract = ws.mpc_contract.as_ref().unwrap();
+
+    // Generate a dummy Secp256k1 key for the MPC
+    let scalar = k256::Scalar::random(&mut rand::thread_rng());
+    let public_key_point = k256::ProjectivePoint::GENERATOR * scalar;
+    let public_key = k256::PublicKey::from_affine(public_key_point.to_affine()).unwrap();
+    let encoded = public_key.to_encoded_point(false);
+    let mut pk_bytes = [0u8; 64];
+    pk_bytes.copy_from_slice(&encoded.as_bytes()[1..]);
+    let pk = dtos::PublicKey::Secp256k1(dtos::Secp256k1PublicKey::from(pk_bytes));
+
+    // Setup domain and keyset
+    let domain = DomainConfig {
+        id: DomainId(0),
+        scheme: SignatureScheme::Secp256k1,
+    };
+    let key_for_domain = KeyForDomain {
+        attempt: AttemptId::new(),
+        domain_id: DomainId(0),
+        key: pk.try_into().unwrap(),
+    };
+    let keyset = Keyset::new(EpochId::new(0), vec![key_for_domain]);
+
+    // Setup participants (need at least 3 with threshold 2)
+    let mut participants = Participants::new();
+    participants.insert(
+        "alice.near".parse().unwrap(),
+        ParticipantInfo {
+            url: "127.0.0.1".into(),
+            sign_pk: bogus_ed25519_near_public_key(),
+        },
+    ).unwrap();
+    participants.insert(
+        "bob.near".parse().unwrap(),
+        ParticipantInfo {
+            url: "127.0.0.2".into(),
+            sign_pk: bogus_ed25519_near_public_key(),
+        },
+    ).unwrap();
+    participants.insert(
+        "charlie.near".parse().unwrap(),
+        ParticipantInfo {
+            url: "127.0.0.3".into(),
+            sign_pk: bogus_ed25519_near_public_key(),
+        },
+    ).unwrap();
+    let threshold_params = ThresholdParameters::new(participants, Threshold::new(2)).unwrap();
+
+    // Initialize MPC with init_running
+    mpc_contract
+        .call("init_running")
+        .args_json(json!({
+            "domains": vec![domain],
+            "next_domain_id": 2,
+            "keyset": keyset,
+            "parameters": threshold_params,
+            "init_config": null
+        }))
+        .transact()
+        .await?
+        .assert_success();
 
     // load evm tx proof
     let raw_data = std::fs::read("testdata/evm-tx-proof.json")?;
@@ -180,13 +250,11 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
         .args_json(json!({
             "signer_addr": test_data.signer_address.as_ref(),
             "signer_chain_id": 901u64,
-            "mpc_account": ws.mpc_contract.as_ref().unwrap().id()
+            "mpc_account": mpc_contract.id()
         }))
         .transact()
         .await?
         .assert_success();
-
-    println!("mpc contract id: {}", ws.mpc_contract.unwrap().id());
 
     Ok(())
 }

@@ -47,6 +47,6 @@ const mpc_dir = path self "./mpc"
 export def "mpc build" [] {
     cd $mpc_dir
     cargo near build non-reproducible-wasm --features abi --profile release-contract --manifest-path crates/contract/Cargo.toml
-    let wasm_path = $mpc_dir | path join "wasm32-unknown-unknown/release-contract/mpc_contract.wasm"
+    let wasm_path = $mpc_dir | path join "mpc/target/near/mpc_contract/mpc_contract.wasm"
     log info $"MPC contract wasm artifact generated at: ($wasm_path)"
 }

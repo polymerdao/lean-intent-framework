@@ -1,5 +1,5 @@
 use alloy_primitives::Bytes;
-use near_sdk::{AccountId, Gas, NearToken, PanicOnDefault, env, log, near, serde_json};
+use near_sdk::{env, log, near, serde_json, AccountId, Gas, NearToken, PanicOnDefault};
 use tx_proof::{EVMTxProofArgs, Result};
 
 mod mpc;
@@ -55,19 +55,25 @@ impl Contract {
             EVMTxProofArgs::try_from(Bytes::from(proof)).expect("Failed to decode evm tx proof");
         args.verify_tx(self.signer_chain_id, &self.signer_addr)
             .expect("Failed to verify evm tx proof");
+        log!("evm tx proof verified");
         let req = SignRequestArgs {
             payload_v2: Some(Payload::from_legacy_ecdsa(args.tx_value.to_be_bytes())),
             path: "".to_string(),
             domain_id: Some(DomainId::legacy_ecdsa_id()),
             ..Default::default()
         };
+        log!("signing request: {:?}", req);
         let promise = env::promise_create(
             self.mpc_account.clone(),
             "sign",
-            serde_json::to_vec(&req).unwrap().as_slice(),
+            serde_json::json!({"request": req})
+                .to_string()
+                .into_bytes()
+                .as_slice(),
             NearToken::from_yoctonear(1),
-            Gas::from_tgas(1),
+            Gas::from_tgas(15),
         );
+        log!("created promise: {:?}", promise);
         env::promise_return(promise);
     }
 }

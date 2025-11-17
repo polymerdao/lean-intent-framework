@@ -1,17 +1,20 @@
 use alloy_primitives::{Bytes, U32, U64, U256};
-use near_sdk::serde::{Deserialize, Serialize};
-use near_sdk::serde_json::{self, json};
-use near_workspaces::{Account, Contract, Worker};
-use tokio::sync::OnceCell;
+use contract_interface::types as dtos;
+use k256::elliptic_curve::{Field, PrimeField, point::DecompressPoint, sec1::ToEncodedPoint};
 use mpc_contract::primitives::{
-    test_utils::bogus_ed25519_near_public_key,
     domain::{DomainConfig, DomainId, SignatureScheme},
     key_state::{AttemptId, EpochId, KeyForDomain, Keyset},
-    thresholds::{Threshold, ThresholdParameters},
     participants::{ParticipantInfo, Participants},
+    test_utils::bogus_ed25519_near_public_key,
+    thresholds::{Threshold, ThresholdParameters},
 };
-use contract_interface::types as dtos;
-use k256::elliptic_curve::{Field, sec1::ToEncodedPoint};
+use near_sdk::serde_json::{self, json};
+use near_sdk::{
+    NearToken,
+    serde::{Deserialize, Serialize},
+};
+use near_workspaces::{Account, Contract, Worker};
+use tokio::sync::OnceCell;
 
 static CONTRACT_WASM: OnceCell<Vec<u8>> = OnceCell::const_new();
 static MPC_CONTRACT_WASM: OnceCell<Vec<u8>> = OnceCell::const_new();
@@ -190,6 +193,9 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
     pk_bytes.copy_from_slice(&encoded.as_bytes()[1..]);
     let pk = dtos::PublicKey::Secp256k1(dtos::Secp256k1PublicKey::from(pk_bytes));
 
+    // Store the secret key for signing later
+    let secret_scalar = scalar;
+
     // Setup domain and keyset
     let domain = DomainConfig {
         id: DomainId(0),
@@ -203,29 +209,41 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
     let keyset = Keyset::new(EpochId::new(0), vec![key_for_domain]);
 
     // Setup participants (need at least 3 with threshold 2)
+    // Create actual dev accounts for participants
+    let alice_account = ws.sandbox.dev_create_account().await?;
+    let bob_account = ws.sandbox.dev_create_account().await?;
+    let charlie_account = ws.sandbox.dev_create_account().await?;
+
     let mut participants = Participants::new();
-    participants.insert(
-        "alice.near".parse().unwrap(),
-        ParticipantInfo {
-            url: "127.0.0.1".into(),
-            sign_pk: bogus_ed25519_near_public_key(),
-        },
-    ).unwrap();
-    participants.insert(
-        "bob.near".parse().unwrap(),
-        ParticipantInfo {
-            url: "127.0.0.2".into(),
-            sign_pk: bogus_ed25519_near_public_key(),
-        },
-    ).unwrap();
-    participants.insert(
-        "charlie.near".parse().unwrap(),
-        ParticipantInfo {
-            url: "127.0.0.3".into(),
-            sign_pk: bogus_ed25519_near_public_key(),
-        },
-    ).unwrap();
-    let threshold_params = ThresholdParameters::new(participants, Threshold::new(2)).unwrap();
+    participants
+        .insert(
+            alice_account.id().clone(),
+            ParticipantInfo {
+                url: "127.0.0.1".into(),
+                sign_pk: bogus_ed25519_near_public_key(),
+            },
+        )
+        .unwrap();
+    participants
+        .insert(
+            bob_account.id().clone(),
+            ParticipantInfo {
+                url: "127.0.0.2".into(),
+                sign_pk: bogus_ed25519_near_public_key(),
+            },
+        )
+        .unwrap();
+    participants
+        .insert(
+            charlie_account.id().clone(),
+            ParticipantInfo {
+                url: "127.0.0.3".into(),
+                sign_pk: bogus_ed25519_near_public_key(),
+            },
+        )
+        .unwrap();
+    let threshold_params =
+        ThresholdParameters::new(participants.clone(), Threshold::new(2)).unwrap();
 
     // Initialize MPC with init_running
     mpc_contract
@@ -241,6 +259,27 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
         .await?
         .assert_success();
 
+    // Give each participant a valid attestation
+    use contract_interface::types::{Attestation, MockAttestation};
+    for (account, (_, _, participant)) in [&alice_account, &bob_account, &charlie_account]
+        .iter()
+        .zip(participants.participants().iter())
+    {
+        let attestation = Attestation::Mock(MockAttestation::Valid);
+        let sign_pk_bytes = participant.sign_pk.as_bytes();
+        let mut pk_bytes = [0u8; 32];
+        pk_bytes.copy_from_slice(&sign_pk_bytes[1..]);
+        let tls_key = contract_interface::types::Ed25519PublicKey::from(pk_bytes);
+
+        account
+            .call(mpc_contract.id(), "submit_participant_info")
+            .args_json((attestation, tls_key))
+            .max_gas()
+            .transact()
+            .await?
+            .assert_success();
+    }
+
     // load evm tx proof
     let raw_data = std::fs::read("testdata/evm-tx-proof.json")?;
     let test_data: TestTxData = serde_json::from_slice(&raw_data)?;
@@ -255,6 +294,92 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
         .transact()
         .await?
         .assert_success();
+
+    // call polymer contract's settle method which calls mpc contract's sign method
+    let status = ws
+        .user_account
+        .call(ws.polymer_contract.id(), "settle")
+        .args_json(json!({"proof": test_data.proof.to_vec()}))
+        .deposit(NearToken::from_yoctonear(1))
+        .max_gas()
+        .transact_async()
+        .await?;
+
+    // Sleep to allow async processing
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+
+    // MPC node responds to the sign request
+    // Create a proper signature response for the sign request
+    // The settle method uses empty path "" and payload from tx_value.to_be_bytes()
+    let path = "";
+    let predecessor_id = ws.polymer_contract.id();
+
+    // Create signature request and response
+    use mpc_contract::{
+        crypto_shared::{SignatureResponse, derive_tweak, k256_types},
+        primitives::signature::{Payload, SignatureRequest},
+    };
+
+    // Derive the key using the same path that the contract will use
+    let tweak = derive_tweak(predecessor_id, path);
+    let derived_scalar = secret_scalar + k256::Scalar::from_repr(tweak.as_bytes().into()).unwrap();
+
+    // The payload should match what settle() sends: tx_value.to_be_bytes()
+    // From the test data, we need to extract the tx_value
+    let payload_hash: [u8; 32] = test_data.tx.value.to_be_bytes();
+
+    let payload = Payload::from_legacy_ecdsa(payload_hash);
+    let sign_request = SignatureRequest::new(DomainId(0), payload.clone(), predecessor_id, path);
+
+    // Sign with the derived key
+    // The MPC contract expects us to sign the payload_hash directly (it's already the message)
+    // Use SigningKey::sign_prehash since we already have the hash
+    let signing_key = k256::ecdsa::SigningKey::from_bytes(&derived_scalar.to_bytes()).unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash_recoverable(&payload_hash).unwrap();
+
+    let s = signature.s();
+    let (r_bytes, _s_bytes) = signature.split_bytes();
+    let big_r =
+        k256::AffinePoint::decompress(&r_bytes, k256::elliptic_curve::subtle::Choice::from(0))
+            .unwrap();
+    let s: k256::Scalar = *s.as_ref();
+    let recovery_id = recovery_id.to_byte() as u8;
+
+    let sign_response = SignatureResponse::Secp256k1(k256_types::Signature {
+        big_r: k256_types::SerializableAffinePoint {
+            affine_point: big_r,
+        },
+        s: k256_types::SerializableScalar { scalar: s },
+        recovery_id,
+    });
+
+    // Simulate MPC node calling respond
+    // Use one of the attested participant accounts
+    alice_account
+        .call(mpc_contract.id(), "respond")
+        .args_json(json!({
+            "request": sign_request,
+            "response": sign_response
+        }))
+        .max_gas()
+        .transact()
+        .await?
+        .assert_success();
+
+    // wait for the promise to resolve
+    // this simulates relayer's call to get signed repay tx
+    let status = status.await?;
+    assert!(
+        status.is_success(),
+        "Settle failed: {:#?}",
+        status.into_result().unwrap_err()
+    );
+    let result = status.into_result().unwrap();
+    let returned_response: SignatureResponse = result.json()?;
+    assert_eq!(
+        returned_response, sign_response,
+        "returned response does not match expected response"
+    );
 
     Ok(())
 }

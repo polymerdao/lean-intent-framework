@@ -1,8 +1,8 @@
-use alloy_primitives::{Bytes, U32, U64, U256};
+use alloy_primitives::{Address, Bytes, U32, U64, U256};
 use contract_interface::types as dtos;
 use k256::elliptic_curve::{Field, PrimeField, point::DecompressPoint, sec1::ToEncodedPoint};
 use mpc_contract::{
-    crypto_shared::{derive_tweak, k256_types, SignatureResponse},
+    crypto_shared::{SignatureResponse, derive_tweak, k256_types},
     primitives::{
         domain::{DomainConfig, DomainId, SignatureScheme},
         key_state::{AttemptId, EpochId, KeyForDomain, Keyset},
@@ -12,7 +12,11 @@ use mpc_contract::{
         thresholds::{Threshold, ThresholdParameters},
     },
 };
-use near_sdk::{log, serde_json::{self, json}, AccountId, NearToken, serde::{Deserialize, Serialize}};
+use near_sdk::{
+    AccountId, log,
+    serde::{Deserialize, Serialize},
+    serde_json::{self, json},
+};
 use near_workspaces::{Account, Contract, Worker, network::Sandbox, result::ExecutionFinalResult};
 use sha3::{Digest, Keccak256};
 use tokio::sync::OnceCell;
@@ -94,6 +98,7 @@ impl TestTxData {
 
 /// Test workspace containing all necessary contracts and accounts
 pub struct Workspace {
+    #[allow(dead_code)]
     pub sandbox: Worker<Sandbox>,
     pub user_account: Account,
     pub mpc_account: Account,
@@ -149,7 +154,9 @@ impl Workspace {
 
     /// Get the MPC context (panics if not initialized)
     pub fn mpc(&self) -> &MPCTestContext {
-        self.mpc.as_ref().expect("MPC not initialized. Use Workspace::with_mpc()")
+        self.mpc
+            .as_ref()
+            .expect("MPC not initialized. Use Workspace::with_mpc()")
     }
 }
 
@@ -157,8 +164,6 @@ impl Workspace {
 pub struct MPCTestContext {
     /// Secret scalar for signing (simulates MPC node's secret share)
     pub secret_scalar: k256::Scalar,
-    /// MPC participant accounts
-    pub participants: Participants,
     /// Participant accounts (dev accounts created for testing)
     pub accounts: Vec<Account>,
     /// Reference to the MPC contract
@@ -209,11 +214,9 @@ impl MPCTestContext {
 
         let s = signature.s();
         let (r_bytes, _s_bytes) = signature.split_bytes();
-        let big_r = k256::AffinePoint::decompress(
-            &r_bytes,
-            k256::elliptic_curve::subtle::Choice::from(0),
-        )
-        .unwrap();
+        let big_r =
+            k256::AffinePoint::decompress(&r_bytes, k256::elliptic_curve::subtle::Choice::from(0))
+                .unwrap();
         let s: k256::Scalar = *s.as_ref();
         let recovery_id = recovery_id.to_byte() as u8;
 
@@ -243,18 +246,9 @@ impl MPCTestContext {
             }))
             .max_gas()
             .transact()
-            .await?;
+            .await?
+            .assert_success();
         Ok(())
-    }
-
-    /// Get the first participant account (commonly used as the responding MPC node)
-    pub fn first_account(&self) -> &Account {
-        &self.accounts[0]
-    }
-
-    /// Get a specific participant account by index
-    pub fn get_account(&self, index: usize) -> Option<&Account> {
-        self.accounts.get(index)
     }
 
     /// Create signature for settlement (convenience method for settle flow)
@@ -283,7 +277,11 @@ impl MPCTestContext {
         expected: &[u8; 20],
         recovered: &[u8; 20],
     ) -> anyhow::Result<()> {
-        verify_addresses_match(expected, recovered)
+        assert_eq!(
+            Address::from_slice(expected),
+            Address::from_slice(recovered)
+        );
+        Ok(())
     }
 }
 
@@ -347,7 +345,8 @@ pub async fn submit_attestations(
             .args_json((attestation, tls_key))
             .max_gas()
             .transact()
-            .await?;
+            .await?
+            .assert_success();
     }
 
     Ok(())
@@ -375,7 +374,8 @@ pub async fn setup_mpc_for_testing(
 
     // Create participants
     let (accounts, participants) = create_mpc_participants(sandbox, 3).await?;
-    let threshold_params = ThresholdParameters::new(participants.clone(), Threshold::new(2)).unwrap();
+    let threshold_params =
+        ThresholdParameters::new(participants.clone(), Threshold::new(2)).unwrap();
 
     // Initialize MPC contract with init_running
     mpc_contract
@@ -388,14 +388,14 @@ pub async fn setup_mpc_for_testing(
             "init_config": null
         }))
         .transact()
-        .await?;
+        .await?
+        .assert_success();
 
     // Submit attestations for all participants
     submit_attestations(&accounts, &participants, mpc_contract).await?;
 
     Ok(MPCTestContext {
         secret_scalar,
-        participants,
         accounts,
         mpc_contract: mpc_contract.clone(),
     })
@@ -417,64 +417,43 @@ pub fn pub_key_to_eth_address(public_key: &dtos::PublicKey) -> anyhow::Result<[u
     }
 }
 
-/// Recover Ethereum address from a signature and payload hash
+/// Recover Ethereum address from a signature and payload hash using alloy and k256
 pub fn recover_eth_address_from_signature(
     signature_response: &SignatureResponse,
     payload_hash: &[u8; 32],
 ) -> anyhow::Result<[u8; 20]> {
     match signature_response {
         SignatureResponse::Secp256k1(sig) => {
-            use k256::ecdsa::{RecoveryId, Signature as EcdsaSignature, VerifyingKey};
+            use alloy_primitives::Address;
+            use k256::ecdsa::{RecoveryId, Signature as K256Signature, VerifyingKey};
 
-            // Reconstruct the signature
+            // Extract r and s components from MPC signature
             let r_bytes = sig.big_r.affine_point.to_encoded_point(true);
             let s_bytes = sig.s.scalar.to_bytes();
 
-            let mut sig_bytes = [0u8; 64];
-            sig_bytes[..32].copy_from_slice(&r_bytes.as_bytes()[1..33]);
-            sig_bytes[32..].copy_from_slice(&s_bytes);
+            // Build compact signature (64 bytes: r || s)
+            let mut compact_sig = [0u8; 64];
+            compact_sig[..32].copy_from_slice(&r_bytes.as_bytes()[1..33]);
+            compact_sig[32..].copy_from_slice(&s_bytes);
 
-            let ecdsa_sig = EcdsaSignature::from_bytes(&sig_bytes.into())?;
+            // Create k256 signature and recovery ID
+            let k256_sig = K256Signature::from_bytes(&compact_sig.into())?;
             let recovery_id = RecoveryId::from_byte(sig.recovery_id)
-                .ok_or_else(|| anyhow::anyhow!("Invalid recovery_id"))?;
+                .ok_or_else(|| anyhow::anyhow!("Invalid recovery_id: {}", sig.recovery_id))?;
 
-            // Recover the verifying key (public key) from the signature and message
+            // Recover the public key
             let verifying_key =
-                VerifyingKey::recover_from_prehash(payload_hash, &ecdsa_sig, recovery_id)?;
+                VerifyingKey::recover_from_prehash(payload_hash, &k256_sig, recovery_id)?;
 
-            // Convert to uncompressed public key and derive Ethereum address
+            // Convert public key to Ethereum address using alloy
             let public_key_uncompressed = verifying_key.to_encoded_point(false);
-            let public_key_bytes = &public_key_uncompressed.as_bytes()[1..]; // Skip the 0x04 prefix
+            let public_key_bytes = &public_key_uncompressed.as_bytes()[1..]; // Skip 0x04 prefix
 
-            let mut hasher = Keccak256::new();
-            hasher.update(public_key_bytes);
-            let hash = hasher.finalize();
+            // Use alloy's Address::from_raw_public_key for cleaner conversion
+            let address = Address::from_raw_public_key(public_key_bytes);
 
-            let mut addr = [0u8; 20];
-            addr.copy_from_slice(&hash[12..]);
-            Ok(addr)
+            Ok(address.into())
         }
         _ => anyhow::bail!("Expected Secp256k1 signature"),
     }
 }
-
-/// Verify that two Ethereum addresses match
-pub fn verify_addresses_match(
-    expected: &[u8; 20],
-    recovered: &[u8; 20],
-) -> anyhow::Result<()> {
-    if expected != recovered {
-        anyhow::bail!(
-            "Recovered address does not match expected address! Expected: 0x{}, Recovered: 0x{}",
-            hex::encode(expected),
-            hex::encode(recovered)
-        );
-    }
-
-    log!("✓ Address verification successful!");
-    log!("  Expected:  0x{}", hex::encode(expected));
-    log!("  Recovered: 0x{}", hex::encode(recovered));
-
-    Ok(())
-}
-

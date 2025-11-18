@@ -1,9 +1,6 @@
 mod common;
 
-use k256::elliptic_curve::Field;
 use near_sdk::{serde_json::{self, json}, NearToken};
-use near_workspaces::Account;
-
 use common::*;
 
 
@@ -92,7 +89,8 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
             "mpc_account": mpc.mpc_contract.id()
         }))
         .transact()
-        .await?;
+        .await?
+        .assert_success();
 
     // Call polymer contract's settle method which calls mpc contract's sign method
     let status = ws
@@ -104,7 +102,8 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
         .transact_async()
         .await?;
 
-    // Sleep to allow async processing
+    // Sleep to allow async processing; necessary for promise to resolve
+    // without this, sign request will timeout
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
     // The settle method uses path "polymer-settlement" and payload from tx_value.to_be_bytes()

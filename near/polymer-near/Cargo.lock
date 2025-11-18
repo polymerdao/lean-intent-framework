@@ -3388,7 +3388,6 @@ dependencies = [
  "anyhow",
  "borsh",
  "contract-interface",
- "hex",
  "k256",
  "mpc-contract",
  "near-sdk",

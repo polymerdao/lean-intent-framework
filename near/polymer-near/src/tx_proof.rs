@@ -426,8 +426,6 @@ mod tests {
 
     #[test]
     fn test_verify_tx() {
-        use alloy_primitives::hex;
-
         let raw_data = std::fs::read_to_string("testdata/evm-tx-proof.json")
             .expect("Failed to read test data file");
         let json: TestTxData = serde_json::from_str(&raw_data).expect("Failed to parse JSON");
@@ -447,7 +445,7 @@ mod tests {
         // Verify tx_hash is computed correctly by checking it's not all zeros
         assert_ne!(tx_hash, [0u8; 32], "Derived tx hash should not be zero");
 
-        println!("Derived tx hash: 0x{}", hex::encode(tx_hash));
+        println!("Derived tx hash: {:?}", tx_hash);
         println!("State root: {}", args.state_root);
 
         // This signer chain ID must be the same as the chainID in ProverV2 contract (901)

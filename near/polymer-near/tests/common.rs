@@ -7,7 +7,7 @@ use mpc_contract::{
         domain::{DomainConfig, DomainId, SignatureScheme},
         key_state::{AttemptId, EpochId, KeyForDomain, Keyset},
         participants::{ParticipantInfo, Participants},
-        signature::{Payload, SignatureRequest},
+        signature::{Payload, SignatureRequest, YieldIndex},
         test_utils::bogus_ed25519_near_public_key,
         thresholds::{Threshold, ThresholdParameters},
     },
@@ -282,6 +282,19 @@ impl MPCTestContext {
             Address::from_slice(recovered)
         );
         Ok(())
+    }
+
+    pub async fn get_pending_request(
+        &self,
+        request: &SignatureRequest,
+    ) -> anyhow::Result<Option<YieldIndex>> {
+        let pending_requests = self
+            .mpc_contract
+            .view("get_pending_request")
+            .args_json(json!({"request": request}))
+            .await?;
+        let result = pending_requests.json::<Option<YieldIndex>>()?;
+        Ok(result)
     }
 }
 

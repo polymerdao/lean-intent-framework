@@ -1,8 +1,11 @@
 mod common;
 
-use near_sdk::{serde_json::{self, json}, NearToken};
 use common::*;
-
+use mpc_contract::primitives::signature::YieldIndex;
+use near_sdk::{
+    NearToken,
+    serde_json::{self, json},
+};
 
 #[tokio::test]
 async fn test_basics_on() -> Result<(), Box<dyn std::error::Error>> {
@@ -117,8 +120,20 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
     let (sign_request, sign_response) =
         mpc.create_signature_for_settle(predecessor_id, test_data.tx.value, path)?;
 
+    // get pending requests from mpc contract
+    assert!(
+        mpc.get_pending_request(&sign_request).await?.is_some(),
+        "pending request should exist after signature request is created"
+    );
+
     // Simulate MPC node calling respond
-    mpc.submit_signature_response(&sign_request, &sign_response).await?;
+    mpc.submit_signature_response(&sign_request, &sign_response)
+        .await?;
+
+    assert!(
+        mpc.get_pending_request(&sign_request).await?.is_none(),
+        "pending request should be removed after response is submitted"
+    );
 
     // Wait for the promise to resolve - this simulates relayer's call to get signed repay tx
     let status = status.await?;
@@ -132,6 +147,12 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(
         returned_response, sign_response,
         "returned response does not match expected response"
+    );
+
+    // request should no longer exist after response is served
+    assert!(
+        mpc.get_pending_request(&sign_request).await?.is_none(),
+        "pending request should be removed after response is served"
     );
 
     // Recover the Ethereum address from the signature and verify

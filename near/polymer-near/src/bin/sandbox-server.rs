@@ -1,9 +1,9 @@
 use axum::{
+    Json, Router,
     extract::State,
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
-    Json, Router,
 };
 use k256::elliptic_curve::PrimeField;
 use near_sdk::serde_json;
@@ -18,6 +18,7 @@ use common::*;
 #[derive(Debug, Deserialize, Clone)]
 struct Config {
     server: ServerConfig,
+    accounts: AccountsConfig,
     polymer: PolymerConfig,
     mpc: MpcConfig,
 }
@@ -26,6 +27,13 @@ struct Config {
 struct ServerConfig {
     host: String,
     port: u16,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+struct AccountsConfig {
+    user: String,
+    polymer: String,
+    mpc: String,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -112,9 +120,7 @@ async fn call_polymer_handler(
         Ok(execution_result) => {
             if execution_result.is_success() {
                 // Try to parse the result as JSON
-                let json_result = execution_result
-                    .json::<serde_json::Value>()
-                    .ok();
+                let json_result = execution_result.json::<serde_json::Value>().ok();
 
                 Json(CallResponse {
                     success: true,
@@ -163,9 +169,7 @@ async fn call_mpc_handler(
         Ok(execution_result) => {
             if execution_result.is_success() {
                 // Try to parse the result as JSON
-                let json_result = execution_result
-                    .json::<serde_json::Value>()
-                    .ok();
+                let json_result = execution_result.json::<serde_json::Value>().ok();
 
                 Json(CallResponse {
                     success: true,
@@ -189,7 +193,9 @@ async fn call_mpc_handler(
     }
 }
 
-async fn escrow_evm_handler(State(state): State<AppState>) -> Result<Json<EscrowEvmResponse>, (StatusCode, String)> {
+async fn escrow_evm_handler(
+    State(state): State<AppState>,
+) -> Result<Json<EscrowEvmResponse>, (StatusCode, String)> {
     // Get the derived Ethereum address using the settlement path
     let result = state
         .workspace
@@ -207,43 +213,69 @@ async fn escrow_evm_handler(State(state): State<AppState>) -> Result<Json<Escrow
                 evm_address: address_hex,
             }))
         }
-        Err(e) => {
-            Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
-        }
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
     }
 }
 
 async fn initialize_workspace(config: &Config) -> anyhow::Result<Workspace> {
+    use near_sdk::NearToken;
+
     // Get contract WASM files
     let contract_wasm = near_workspaces::compile_project("./").await?;
-    let mpc_contract_wasm =
-        std::fs::read("../mpc/target/near/mpc_contract/mpc_contract.wasm")?;
+    let mpc_contract_wasm = std::fs::read("../mpc/target/near/mpc_contract/mpc_contract.wasm")?;
 
     // Create sandbox
     let sandbox = near_workspaces::sandbox().await?;
+    let root = sandbox.root_account()?;
 
-    // Create accounts
-    let user_account = sandbox.dev_create_account().await?;
-    let mpc_account = sandbox.dev_create_account().await?;
+    // Create deterministic accounts as subaccounts of root
+    let user_account = root
+        .create_subaccount(&config.accounts.user)
+        .initial_balance(NearToken::from_near(10000))
+        .transact()
+        .await?
+        .into_result()?;
+
+    let mpc_account = root
+        .create_subaccount(&config.accounts.mpc)
+        .initial_balance(NearToken::from_near(10000))
+        .transact()
+        .await?
+        .into_result()?;
 
     println!("Created user account: {}", user_account.id());
     println!("Created mpc account: {}", mpc_account.id());
 
-    // Deploy contracts
-    let mpc_contract = sandbox.dev_deploy(&mpc_contract_wasm).await?;
-    let polymer_contract = user_account.deploy(&contract_wasm).await?.unwrap();
+    // Deploy MPC contract to the mpc account
+    let mpc_contract = mpc_account
+        .deploy(&mpc_contract_wasm)
+        .await?
+        .into_result()?;
+
+    // Create polymer subaccount and deploy contract
+    let polymer_account = user_account
+        .create_subaccount(&config.accounts.polymer)
+        .initial_balance(NearToken::from_near(10))
+        .transact()
+        .await?
+        .into_result()?;
+
+    let polymer_contract = polymer_account
+        .deploy(&contract_wasm)
+        .await?
+        .into_result()?;
 
     println!("Deployed polymer contract: {}", polymer_contract.id());
     println!("Deployed mpc contract: {}", mpc_contract.id());
 
     // Parse secret scalar from hex
     let secret_scalar_hex = config.mpc.secret_scalar.trim_start_matches("0x");
-    let secret_scalar_bytes = hex::decode(secret_scalar_hex)
-        .expect("Invalid secret_scalar hex in config");
+    let secret_scalar_bytes =
+        hex::decode(secret_scalar_hex).expect("Invalid secret_scalar hex in config");
     let mut scalar_array = [0u8; 32];
     scalar_array.copy_from_slice(&secret_scalar_bytes);
-    let secret_scalar = k256::Scalar::from_repr(scalar_array.into())
-        .expect("Invalid secret scalar value");
+    let secret_scalar =
+        k256::Scalar::from_repr(scalar_array.into()).expect("Invalid secret scalar value");
 
     // Setup MPC with deterministic parameters
     let mpc = setup_mpc_for_testing_with_params(
@@ -255,12 +287,15 @@ async fn initialize_workspace(config: &Config) -> anyhow::Result<Workspace> {
     )
     .await?;
 
-    println!("MPC contract initialized with {} participants", config.mpc.participant_count);
+    println!(
+        "MPC contract initialized with {} participants",
+        config.mpc.participant_count
+    );
 
     // Initialize polymer contract
     let signer_addr_hex = config.polymer.signer_addr.trim_start_matches("0x");
-    let signer_addr_bytes = hex::decode(signer_addr_hex)
-        .expect("Invalid signer_addr hex in config");
+    let signer_addr_bytes =
+        hex::decode(signer_addr_hex).expect("Invalid signer_addr hex in config");
     let mut signer_addr = [0u8; 20];
     signer_addr.copy_from_slice(&signer_addr_bytes);
 
@@ -289,13 +324,14 @@ async fn initialize_workspace(config: &Config) -> anyhow::Result<Workspace> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Load config
-    let config_str = std::fs::read_to_string("config.yaml")
-        .expect("Failed to read config.yaml");
-    let config: Config = serde_yaml::from_str(&config_str)
-        .expect("Failed to parse config.yaml");
+    let config_str = std::fs::read_to_string("config.yaml").expect("Failed to read config.yaml");
+    let config: Config = serde_yaml::from_str(&config_str).expect("Failed to parse config.yaml");
 
     println!("Starting sandbox server...");
-    println!("Config loaded: {}:{}", config.server.host, config.server.port);
+    println!(
+        "Config loaded: {}:{}",
+        config.server.host, config.server.port
+    );
 
     // Initialize workspace
     let workspace = initialize_workspace(&config).await?;

@@ -301,6 +301,11 @@ impl MPCTestContext {
 /// Generate a random Secp256k1 keypair for testing
 pub fn generate_secp256k1_keypair() -> (dtos::PublicKey, k256::Scalar) {
     let scalar = k256::Scalar::random(&mut rand::thread_rng());
+    generate_secp256k1_keypair_from_scalar(scalar)
+}
+
+/// Generate a Secp256k1 keypair from a deterministic scalar
+pub fn generate_secp256k1_keypair_from_scalar(scalar: k256::Scalar) -> (dtos::PublicKey, k256::Scalar) {
     let public_key_point = k256::ProjectivePoint::GENERATOR * scalar;
     let public_key = k256::PublicKey::from_affine(public_key_point.to_affine()).unwrap();
     let encoded = public_key.to_encoded_point(false);
@@ -370,8 +375,22 @@ pub async fn setup_mpc_for_testing(
     sandbox: &Worker<Sandbox>,
     mpc_contract: &Contract,
 ) -> anyhow::Result<MPCTestContext> {
-    // Generate keypair
-    let (public_key, secret_scalar) = generate_secp256k1_keypair();
+    setup_mpc_for_testing_with_params(sandbox, mpc_contract, None, 3, 2).await
+}
+
+/// Setup MPC contract with custom parameters for deterministic testing
+pub async fn setup_mpc_for_testing_with_params(
+    sandbox: &Worker<Sandbox>,
+    mpc_contract: &Contract,
+    secret_scalar: Option<k256::Scalar>,
+    participant_count: usize,
+    threshold: u32,
+) -> anyhow::Result<MPCTestContext> {
+    // Generate keypair (random or deterministic)
+    let (public_key, secret_scalar) = match secret_scalar {
+        Some(scalar) => generate_secp256k1_keypair_from_scalar(scalar),
+        None => generate_secp256k1_keypair(),
+    };
 
     // Setup domain and keyset
     let domain = DomainConfig {
@@ -386,9 +405,9 @@ pub async fn setup_mpc_for_testing(
     let keyset = Keyset::new(EpochId::new(0), vec![key_for_domain]);
 
     // Create participants
-    let (accounts, participants) = create_mpc_participants(sandbox, 3).await?;
+    let (accounts, participants) = create_mpc_participants(sandbox, participant_count).await?;
     let threshold_params =
-        ThresholdParameters::new(participants.clone(), Threshold::new(2)).unwrap();
+        ThresholdParameters::new(participants.clone(), Threshold::new(threshold as u64)).unwrap();
 
     // Initialize MPC contract with init_running
     mpc_contract

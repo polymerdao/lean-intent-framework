@@ -41,6 +41,12 @@ export def "build" [] {
     cargo near build non-reproducible-wasm 
 }
 
+# run sandbox server
+export def "sandbox server" [] {
+    cd $wd
+    cargo run --features server --bin sandbox-server
+}
+
 const mpc_dir = path self "./mpc"
 
 # Build the MPC contract and generate wasm artifact

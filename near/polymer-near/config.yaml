@@ -1,0 +1,23 @@
+server:
+  host: "127.0.0.1"
+  port: 8010
+
+polymer:
+  # EVM signer address (20 bytes hex)
+  signer_addr: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+  # EVM chain ID
+  signer_chain_id: 901
+  # Settlement derivation path
+  settlement_path: "polymer-settlement"
+
+mpc:
+  # Deterministic secret scalar for MPC (32 bytes hex)
+  # This is used to generate a consistent MPC keypair across server restarts
+  # WARNING: This is for testing only. Do not use in production.
+  secret_scalar: "0x0000000000000000000000000000000000000000000000000000000000000001"
+
+  # Number of MPC participants
+  participant_count: 3
+
+  # Threshold for signing (must be <= participant_count)
+  threshold: 2

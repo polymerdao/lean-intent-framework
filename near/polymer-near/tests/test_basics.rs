@@ -1,7 +1,6 @@
 mod common;
 
 use common::*;
-use mpc_contract::primitives::signature::YieldIndex;
 use near_sdk::{
     NearToken,
     serde_json::{self, json},
@@ -50,6 +49,9 @@ async fn test_validate_evm_tx_proof() -> Result<(), Box<dyn std::error::Error>> 
     // load evm tx proof
     let raw_data = std::fs::read("testdata/evm-tx-proof.json")?;
     let test_data: TestTxData = serde_json::from_slice(&raw_data)?;
+
+    // print json encoded TestTxData
+    println!("TestTxData: {}", serde_json::to_string_pretty(&test_data)?);
 
     // init the contract
     ws.user_account

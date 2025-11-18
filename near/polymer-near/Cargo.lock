@@ -3385,8 +3385,10 @@ name = "polymer-near"
 version = "0.1.0"
 dependencies = [
  "alloy-primitives",
+ "anyhow",
  "borsh",
  "contract-interface",
+ "hex",
  "k256",
  "mpc-contract",
  "near-sdk",
@@ -3394,6 +3396,7 @@ dependencies = [
  "rand 0.8.5",
  "schemars 0.8.22",
  "serde",
+ "sha3",
  "tokio",
 ]
 

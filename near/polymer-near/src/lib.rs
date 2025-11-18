@@ -7,6 +7,9 @@ mod tx_proof;
 
 use mpc::{DomainId, Payload, SignRequestArgs};
 
+// TODO: Move this to a constructor parameter instead of a constant
+const SETTLEMENT_PATH: &str = "polymer-settlement";
+
 // Define the contract structure
 #[near(contract_state)]
 #[derive(PanicOnDefault)]
@@ -58,7 +61,7 @@ impl Contract {
         log!("evm tx proof verified");
         let req = SignRequestArgs {
             payload_v2: Some(Payload::from_legacy_ecdsa(args.tx_value.to_be_bytes())),
-            path: "".to_string(),
+            path: SETTLEMENT_PATH.to_string(),
             domain_id: Some(DomainId::legacy_ecdsa_id()),
             ..Default::default()
         };

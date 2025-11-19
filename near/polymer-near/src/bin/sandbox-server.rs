@@ -65,7 +65,7 @@ struct InfoResponse {
     settlement_path: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct CallRequest {
     method: String,
     #[serde(default)]
@@ -106,6 +106,12 @@ async fn call_polymer_handler(
         payload.params
     };
 
+    println!(
+        "call_polymer {method}: {params}",
+        method = payload.method,
+        params = serde_json::to_string(&params).unwrap()
+    );
+
     // Call the polymer contract method
     let result = state
         .workspace
@@ -116,32 +122,7 @@ async fn call_polymer_handler(
         .transact()
         .await;
 
-    match result {
-        Ok(execution_result) => {
-            if execution_result.is_success() {
-                // Try to parse the result as JSON
-                let json_result = execution_result.json::<serde_json::Value>().ok();
-
-                Json(CallResponse {
-                    success: true,
-                    result: json_result,
-                    error: None,
-                })
-            } else {
-                let error_msg = format!("{:#?}", execution_result.into_result().unwrap_err());
-                Json(CallResponse {
-                    success: false,
-                    result: None,
-                    error: Some(error_msg),
-                })
-            }
-        }
-        Err(e) => Json(CallResponse {
-            success: false,
-            result: None,
-            error: Some(e.to_string()),
-        }),
-    }
+    exe_result_to_response(result)
 }
 
 async fn call_mpc_handler(
@@ -191,6 +172,50 @@ async fn call_mpc_handler(
             error: Some(e.to_string()),
         }),
     }
+}
+
+async fn call_polymer_async_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<CallRequest>,
+) -> impl IntoResponse {
+    // Parse params as JSON object
+    let params = if payload.params.is_null() {
+        serde_json::json!({})
+    } else {
+        payload.params
+    };
+
+    println!(
+        "call_polymer_async {method}: {params}",
+        method = payload.method,
+        params = serde_json::to_string(&params).unwrap()
+    );
+
+    // Use spawn_blocking to handle !Send future from transact_async
+    let result = tokio::task::spawn_blocking(move || {
+        // Create a new runtime for the blocking task
+        let rt = tokio::runtime::Handle::current();
+        let local = tokio::task::LocalSet::new();
+
+        rt.block_on(local.run_until(async move {
+            // Call the polymer contract method using transact_async
+            let status = state
+                .workspace
+                .user_account
+                .call(state.workspace.polymer_contract.id(), &payload.method)
+                .args_json(params)
+                .max_gas()
+                .transact_async()
+                .await?;
+
+            // Await the status future (!Send future)
+            status.await
+        }))
+    })
+    .await
+    .expect("spawn_blocking failed");
+
+    exe_result_to_response(result)
 }
 
 async fn escrow_evm_handler(
@@ -321,6 +346,34 @@ async fn initialize_workspace(config: &Config) -> anyhow::Result<Workspace> {
     })
 }
 
+// convert near contract execution result to axum response
+fn exe_result_to_response(
+    result: Result<near_workspaces::result::ExecutionFinalResult, near_workspaces::error::Error>,
+) -> Json<CallResponse> {
+    match result {
+        Ok(result) => {
+            if result.is_success() {
+                Json(CallResponse {
+                    success: true,
+                    result: result.json::<serde_json::Value>().ok(),
+                    error: None,
+                })
+            } else {
+                Json(CallResponse {
+                    success: false,
+                    result: None,
+                    error: Some(format!("{:#?}", result.into_result().unwrap_err())),
+                })
+            }
+        }
+        Err(e) => Json(CallResponse {
+            success: false,
+            result: None,
+            error: Some(e.to_string()),
+        }),
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Load config
@@ -345,6 +398,7 @@ async fn main() -> anyhow::Result<()> {
     // Build router
     let app = Router::new()
         .route("/info", get(info_handler))
+        .route("/call-polymer/async", post(call_polymer_async_handler))
         .route("/call-polymer", post(call_polymer_handler))
         .route("/call-mpc", post(call_mpc_handler))
         .route("/escrow/evm", get(escrow_evm_handler))
@@ -356,10 +410,11 @@ async fn main() -> anyhow::Result<()> {
 
     println!("Server running on http://{}", addr);
     println!("Endpoints:");
-    println!("  GET  /info         - Get contract IDs");
-    println!("  POST /call-polymer - Call polymer contract");
-    println!("  POST /call-mpc     - Call MPC contract");
-    println!("  GET  /escrow/evm   - Get derived EVM address");
+    println!("  GET  /info               - Get contract IDs");
+    println!("  POST /call-polymer       - Call polymer contract (sync)");
+    println!("  POST /call-polymer/async - Call polymer contract (async)");
+    println!("  POST /call-mpc           - Call MPC contract (sync)");
+    println!("  GET  /escrow/evm         - Get derived EVM address");
 
     axum::serve(listener, app).await?;
 

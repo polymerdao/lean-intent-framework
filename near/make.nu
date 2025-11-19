@@ -7,16 +7,8 @@
 use std/log
 use ../scripts/utils.nu 
 
-export-env {
-    set-env
-}
-
 export def main [] {
     utils show-mod-help make "Task runner powered by Nushell"
-}
-
-def --env set-env [] {
-    $env.NU_LOG_LEVEL = "debug"
 }
 
 const wd = path self "./polymer-near"

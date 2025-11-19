@@ -178,6 +178,9 @@ async fn call_polymer_async_handler(
     State(state): State<AppState>,
     Json(payload): Json<CallRequest>,
 ) -> impl IntoResponse {
+    use alloy_primitives::Bytes;
+    use polymer_near::tx_proof::EVMTxProofArgs;
+
     // Parse params as JSON object
     let params = if payload.params.is_null() {
         serde_json::json!({})
@@ -199,14 +202,52 @@ async fn call_polymer_async_handler(
 
         rt.block_on(local.run_until(async move {
             // Call the polymer contract method using transact_async
-            let status = state
+            let mut call = state
                 .workspace
                 .user_account
                 .call(state.workspace.polymer_contract.id(), &payload.method)
-                .args_json(params)
-                .max_gas()
-                .transact_async()
-                .await?;
+                .args_json(params.clone())
+                .max_gas();
+
+            // Add deposit for settle method
+            if payload.method == "settle" {
+                call = call.deposit(near_sdk::NearToken::from_yoctonear(1));
+            }
+
+            let status = call.transact_async().await?;
+
+            // Sleep to allow async processing; necessary for promise to resolve
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+            // Handle MPC signature response for settle method
+            if payload.method == "settle" {
+                if let Some(mpc) = &state.workspace.mpc {
+                    // Extract tx_value from proof
+                    if let Some(proof_vec) = params.get("proof").and_then(|p| p.as_array()) {
+                        let proof_bytes: Vec<u8> = proof_vec
+                            .iter()
+                            .filter_map(|v| v.as_u64().map(|n| n as u8))
+                            .collect();
+                        let proof = Bytes::from(proof_bytes);
+
+                        if let Ok(args) = EVMTxProofArgs::try_from(proof) {
+                            let path = &state.config.polymer.settlement_path;
+                            let predecessor_id = state.workspace.polymer_contract.id();
+
+                            // Create signature request and response
+                            if let Ok((sign_request, sign_response)) =
+                                mpc.create_signature_for_settle(predecessor_id, args.tx_value, path)
+                            {
+                                println!("Submitting MPC signature response for settle...");
+                                // Submit signature response to MPC contract
+                                let _ = mpc
+                                    .submit_signature_response(&sign_request, &sign_response)
+                                    .await;
+                            }
+                        }
+                    }
+                }
+            }
 
             // Await the status future (!Send future)
             status.await

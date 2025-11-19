@@ -1,9 +1,9 @@
 use alloy_primitives::Bytes;
-use near_sdk::{env, log, near, serde_json, AccountId, Gas, NearToken, PanicOnDefault};
+use near_sdk::{AccountId, Gas, NearToken, PanicOnDefault, env, log, near, serde_json};
 use tx_proof::{EVMTxProofArgs, Result};
 
 mod mpc;
-mod tx_proof;
+pub mod tx_proof;
 
 use mpc::{DomainId, Payload, SignRequestArgs};
 

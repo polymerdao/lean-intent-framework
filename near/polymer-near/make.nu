@@ -38,7 +38,7 @@ export def "sandbox compile" [] {
 
 # submit settlement proof to polymer.settle
 export def "sandbox settle" [proof: string] {
-    sandbox call polymer settle {proof: (hex-to-bytes $proof)}
+    sandbox call polymer settle --async {proof: (hex-to-bytes $proof)}
 }
 
 # submit settlement proof to polymer.settle
@@ -56,8 +56,11 @@ export def "sandbox validate-testdata" [] {
     sandbox validate-proof $proof
 }
 
-export def "sandbox call" [contract: string, method: string, params?: any] {
-    let url = $"http://localhost:8010/call-($contract)"
+export def "sandbox call" [contract: string, method: string, --async(-a), params?: any] {
+    mut url = $"http://localhost:8010/call-($contract)"
+    if $async {
+        $url = $url ++ "/async"
+    }
     http post --content-type application/json $url {method: $method, params: $params}
 }
 

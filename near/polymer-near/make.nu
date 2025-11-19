@@ -37,12 +37,8 @@ export def "sandbox compile" [] {
 
 
 # submit settlement proof to polymer.settle
-export def "sandbox settle" [proof: string, --hash-only] {
-    if $hash_only {
-        sandbox call polymer settle --async-status {proof: (hex-to-bytes $proof)}
-    } else {
-        sandbox call polymer settle --async {proof: (hex-to-bytes $proof)}
-    }
+export def "sandbox settle" [proof: string] {
+    sandbox call polymer settle --async {proof: (hex-to-bytes $proof)}
 }
 
 # submit settlement proof to polymer.settle
@@ -50,13 +46,9 @@ export def "sandbox validate-proof" [proof: string] {
     sandbox call polymer validate_evm_tx_proof {proof: (hex-to-bytes $proof)}
 }
 
-export def "sandbox settle-testdata" [--hash-only] {
+export def "sandbox settle-testdata" [] {
     let proof = (open testdata/evm-tx-proof.json | get proof)
-    if $hash_only {
-        sandbox settle $proof --hash-only
-    } else {
-        sandbox settle $proof
-    }
+    sandbox settle $proof
 }
 
 export def "sandbox validate-testdata" [] {
@@ -64,12 +56,13 @@ export def "sandbox validate-testdata" [] {
     sandbox validate-proof $proof
 }
 
-export def "sandbox call" [contract: string, method: string, --async(-a), --async-status(-s), params?: any] {
-    mut url = $"http://localhost:8010/call-($contract)"
-    if $async {
-        $url = $url ++ "/async"
-    } else if $async_status {
-        $url = $url ++ "/async-status"
+export def "sandbox call" [contract: string, method: string, --async(-a), --view(-v), params?: any] {
+    mut url = if $view {
+        $"http://localhost:8010/view/($contract)"
+    } else if $async {
+        $"http://localhost:8010/tx_async/($contract)"
+    } else {
+        $"http://localhost:8010/tx/($contract)"
     }
     http post --content-type application/json $url {method: $method, params: $params}
 }

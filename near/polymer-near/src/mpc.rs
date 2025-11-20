@@ -1,4 +1,4 @@
-use alloy_primitives::hex;
+use alloy::primitives::hex;
 use near_sdk::near;
 use schemars::JsonSchema;
 use schemars::r#gen::SchemaGenerator;

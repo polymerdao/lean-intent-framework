@@ -1,11 +1,17 @@
-use alloy_primitives::Bytes;
+use alloy::primitives::Bytes;
 use near_sdk::{AccountId, Gas, NearToken, PanicOnDefault, env, log, near, serde_json};
 use tx_proof::{EVMTxProofArgs, Result};
 
+mod evm_tx;
 mod mpc;
 pub mod tx_proof;
 
 use mpc::{DomainId, Payload, SignRequestArgs};
+
+use crate::tx_proof::ContractError;
+
+/// EVM hash type, bytes32, aka bits-256
+type EthHash = alloy::primitives::B256;
 
 // TODO: Move this to a constructor parameter instead of a constant
 const SETTLEMENT_PATH: &str = "polymer-settlement";
@@ -46,9 +52,22 @@ impl Contract {
 
     // validate evm tx proof
     #[handle_result]
-    pub fn validate_evm_tx_proof(&self, proof: Vec<u8>) -> Result<()> {
+    pub fn validate_evm_tx_proof(&self, proof: Vec<u8>) -> Result<String> {
         let args = EVMTxProofArgs::try_from(Bytes::from(proof))?;
-        args.verify_tx(self.signer_chain_id, &self.signer_addr)
+        args.verify_tx(self.signer_chain_id, &self.signer_addr)?;
+
+        // Construct EIP-1559 transaction request from the proof
+        let evm_tx = evm_tx::EvmTx::new(args);
+
+        let encoded_tx = evm_tx.encode().map_err(|e| ContractError::InvalidPayload)?;
+
+        log!("Constructed EIP-1559 tx hash: {}", encoded_tx.tx_hash);
+        let json = serde_json::json!({
+            "tx_hash": encoded_tx.tx_hash.to_string(),
+            "encoded_tx": encoded_tx.encoded_tx.to_string(),
+        });
+
+        Ok(json.to_string())
     }
 
     #[handle_result]

@@ -37,7 +37,7 @@ container_build_command = [
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 [dependencies]
 near-sdk = { version = "5.16" }
-alloy-primitives = { version = "1.4.1", features = ["default", "serde"] }
+alloy = { version = "0.7", default-features = false, features = ["rpc-types-eth", "consensus"] }
 serde = { version = "1", features = ["derive"] }
 k256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
 sha3 = "0.10"
@@ -69,7 +69,6 @@ tokio = { version = "1.12.0", features = ["full"] }
 mpc-contract = { path = "../mpc/crates/contract", features = ["test-utils"] }
 contract-interface = { path = "../mpc/crates/contract-interface" }
 rand = "0.8"
-anyhow = "1.0"
 axum = { version = "0.7", features = ["macros"] }
 serde_yaml = "0.9"
 hex = "0.4"
@@ -79,7 +78,7 @@ name = "sandbox-server"
 required-features = ["server"]
 
 [features]
-server = ["axum", "serde_yaml", "hex", "near-workspaces", "dep:mpc-contract", "dep:contract-interface", "dep:rand", "dep:anyhow", "dep:tokio"]
+server = ["axum", "serde_yaml", "hex", "near-workspaces", "dep:mpc-contract", "dep:contract-interface", "dep:rand", "dep:tokio"]
 
 [dependencies.mpc-contract]
 path = "../mpc/crates/contract"
@@ -96,7 +95,6 @@ optional = true
 
 [dependencies.anyhow]
 version = "1.0"
-optional = true
 
 [dependencies.tokio]
 version = "1.12.0"

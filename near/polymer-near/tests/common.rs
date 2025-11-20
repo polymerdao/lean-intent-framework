@@ -1,4 +1,4 @@
-use alloy_primitives::{Address, Bytes, U32, U64, U256};
+use alloy::primitives::{Address, Bytes, U32, U64, U256};
 use contract_interface::types as dtos;
 use k256::elliptic_curve::{Field, PrimeField, point::DecompressPoint, sec1::ToEncodedPoint};
 use mpc_contract::{
@@ -305,7 +305,9 @@ pub fn generate_secp256k1_keypair() -> (dtos::PublicKey, k256::Scalar) {
 }
 
 /// Generate a Secp256k1 keypair from a deterministic scalar
-pub fn generate_secp256k1_keypair_from_scalar(scalar: k256::Scalar) -> (dtos::PublicKey, k256::Scalar) {
+pub fn generate_secp256k1_keypair_from_scalar(
+    scalar: k256::Scalar,
+) -> (dtos::PublicKey, k256::Scalar) {
     let public_key_point = k256::ProjectivePoint::GENERATOR * scalar;
     let public_key = k256::PublicKey::from_affine(public_key_point.to_affine()).unwrap();
     let encoded = public_key.to_encoded_point(false);
@@ -456,7 +458,7 @@ pub fn recover_eth_address_from_signature(
 ) -> anyhow::Result<[u8; 20]> {
     match signature_response {
         SignatureResponse::Secp256k1(sig) => {
-            use alloy_primitives::Address;
+            use alloy::primitives::Address;
             use k256::ecdsa::{RecoveryId, Signature as K256Signature, VerifyingKey};
 
             // Extract r and s components from MPC signature

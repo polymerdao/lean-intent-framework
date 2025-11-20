@@ -1,11 +1,10 @@
 use std::fmt::Display;
 
-use alloy_primitives::{Bytes, U256, keccak256};
+use alloy::primitives::{Bytes, U256, keccak256};
 use k256::ecdsa::{RecoveryId, Signature as K256Signature, VerifyingKey};
 use near_sdk::{FunctionError, env::sha256};
 
-/// EVM hash type, bytes32, aka bits-256
-type EthHash = alloy_primitives::B256;
+use crate::EthHash;
 
 #[derive(Debug)]
 pub struct EVMTxProofArgs {
@@ -375,7 +374,7 @@ fn verify_signature(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::{Bytes, U32, U64, U256};
+    use alloy::primitives::{Bytes, U32, U64, U256};
     use near_sdk::serde::{Deserialize, Serialize};
     use near_sdk::serde_json;
 

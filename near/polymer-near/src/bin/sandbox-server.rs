@@ -277,7 +277,7 @@ async fn handle_settle_mpc_signature(
     settlement_path: &str,
     polymer_contract_id: &near_sdk::AccountId,
 ) {
-    use alloy_primitives::Bytes;
+    use alloy::primitives::Bytes;
     use polymer_near::tx_proof::EVMTxProofArgs;
 
     // Extract tx_value from proof

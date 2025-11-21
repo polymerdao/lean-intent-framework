@@ -67,13 +67,16 @@ async fn test_validate_evm_tx_proof() -> Result<(), Box<dyn std::error::Error>> 
         .assert_success();
 
     // validate evm tx proof
-    ws.user_account
+    let result = ws
+        .user_account
         .call(ws.polymer_contract.id(), "validate_evm_tx_proof")
         .args_json(json!({"proof": test_data.proof.to_vec()}))
         .max_gas()
         .transact()
-        .await?
-        .assert_success();
+        .await?;
+    result.assert_success();
+    let response: serde_json::Value = result.into_result().unwrap().json()?;
+    println!("response: {}", response.to_string());
 
     Ok(())
 }

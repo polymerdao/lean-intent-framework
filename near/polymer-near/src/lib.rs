@@ -3,12 +3,13 @@ use near_sdk::{AccountId, Gas, NearToken, PanicOnDefault, env, log, near, serde_
 use tx_proof::{EVMTxProofArgs, Result};
 
 pub mod evm_tx;
-mod mpc;
 pub mod tx_proof;
 
+mod mpc;
 use mpc::{DomainId, Payload, SignRequestArgs};
 
 use crate::tx_proof::ContractError;
+pub use evm_tx::{UnsignedEvmTx, ValidationResult};
 
 /// EVM hash type, bytes32, aka bits-256
 type EthHash = alloy::primitives::B256;
@@ -52,7 +53,7 @@ impl Contract {
 
     // validate evm tx proof
     #[handle_result]
-    pub fn validate_evm_tx_proof(&self, proof: Vec<u8>) -> Result<String> {
+    pub fn validate_evm_tx_proof(&self, proof: Vec<u8>) -> Result<ValidationResult> {
         let args = EVMTxProofArgs::try_from(Bytes::from(proof))?;
         args.verify_tx(self.signer_chain_id, &self.signer_addr)?;
 
@@ -61,13 +62,7 @@ impl Contract {
             evm_tx::UnsignedEvmTx::from_args(args).map_err(|_| ContractError::InvalidPayload)?;
 
         log!("Constructed EIP-1559 tx hash: {}", evm_tx.msg_hash);
-        let json = serde_json::json!({
-            "msg_hash": evm_tx.msg_hash.to_string(),
-            "tx_bytes": evm_tx.tx_bytes.to_string(),
-            "tx_json": evm_tx.tx_json,
-        });
-
-        Ok(json.to_string())
+        Ok(evm_tx.into())
     }
 
     #[handle_result]

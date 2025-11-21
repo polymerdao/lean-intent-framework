@@ -4,7 +4,17 @@ use alloy::consensus::transaction::RlpEcdsaTx;
 use alloy::primitives::{Address, Bytes, keccak256};
 use alloy::rpc::types::TransactionRequest;
 use anyhow::Result;
-use near_sdk::serde_json;
+use near_sdk::borsh::{BorshDeserialize, BorshSerialize};
+use near_sdk::serde::{Deserialize, Serialize};
+use near_sdk::{NearSchema, serde_json};
+
+#[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize, NearSchema)]
+#[borsh(crate = "near_sdk::borsh")]
+#[serde(crate = "near_sdk::serde")]
+pub struct ValidationResult {
+    pub msg_hash: String,
+    pub tx_json: String,
+}
 
 pub struct UnsignedEvmTx {
     tx_request: TransactionRequest,
@@ -35,6 +45,15 @@ impl UnsignedEvmTx {
             tx_bytes: encoded_tx,
             tx_json: raw_tx,
         })
+    }
+}
+
+impl From<UnsignedEvmTx> for ValidationResult {
+    fn from(tx: UnsignedEvmTx) -> Self {
+        Self {
+            msg_hash: tx.msg_hash.to_string(),
+            tx_json: tx.tx_json,
+        }
     }
 }
 

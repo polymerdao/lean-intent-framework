@@ -5,6 +5,7 @@ use near_sdk::{
     NearToken,
     serde_json::{self, json},
 };
+use polymer_near::{evm_tx, tx_proof::EVMTxProofArgs};
 
 #[tokio::test]
 async fn test_basics_on() -> Result<(), Box<dyn std::error::Error>> {
@@ -84,6 +85,9 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
 
     // Load EVM tx proof test data
     let test_data = TestTxData::load_from_file("testdata/evm-tx-proof.json")?;
+    let args = EVMTxProofArgs::try_from(test_data.proof.clone()).expect("invalid proof");
+    let evm_tx = evm_tx::UnsignedEvmTx::from_args(args).expect("failed to construct evm tx");
+    let msg_hash: [u8; 32] = evm_tx.msg_hash.into();
 
     // Initialize polymer contract
     ws.user_account
@@ -120,7 +124,7 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
 
     // Create signature request and response
     let (sign_request, sign_response) =
-        mpc.create_signature_for_settle(predecessor_id, test_data.tx.value, path)?;
+        mpc.create_signature_for_settle(predecessor_id, msg_hash, path)?;
 
     // get pending requests from mpc contract
     assert!(
@@ -158,8 +162,7 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // Recover the Ethereum address from the signature and verify
-    let payload_hash: [u8; 32] = test_data.tx.value.to_be_bytes();
-    let recovered_eth_address = mpc.recover_eth_address(&returned_response, &payload_hash)?;
+    let recovered_eth_address = mpc.recover_eth_address(&returned_response, &msg_hash)?;
 
     // Verify that the recovered address matches the expected address
     mpc.verify_addresses_match(&expected_eth_address, &recovered_eth_address)?;

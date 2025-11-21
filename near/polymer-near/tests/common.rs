@@ -255,11 +255,10 @@ impl MPCTestContext {
     pub fn create_signature_for_settle(
         &self,
         polymer_contract_id: &AccountId,
-        tx_value: U256,
+        msg_hash: [u8; 32],
         path: &str,
     ) -> anyhow::Result<(SignatureRequest, SignatureResponse)> {
-        let payload_hash: [u8; 32] = tx_value.to_be_bytes();
-        self.create_signature(payload_hash, path, polymer_contract_id, DomainId(0))
+        self.create_signature(msg_hash, path, polymer_contract_id, DomainId(0))
     }
 
     /// Recover Ethereum address from a signature and payload hash

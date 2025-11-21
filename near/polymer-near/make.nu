@@ -64,7 +64,7 @@ export def "sandbox call" [contract: string, method: string, --async(-a), --view
     } else {
         $"http://localhost:8010/tx/($contract)"
     }
-    http post --content-type application/json $url {method: $method, params: $params}
+    http post --content-type application/json $url {method: $method, params: $params} | to yaml 
 }
 
 def hex-to-bytes [hex: string] {

@@ -2,7 +2,7 @@ use alloy::primitives::Bytes;
 use near_sdk::{AccountId, Gas, NearToken, PanicOnDefault, env, log, near, serde_json};
 use tx_proof::{EVMTxProofArgs, Result};
 
-mod evm_tx;
+pub mod evm_tx;
 mod mpc;
 pub mod tx_proof;
 
@@ -57,14 +57,14 @@ impl Contract {
         args.verify_tx(self.signer_chain_id, &self.signer_addr)?;
 
         // Construct EIP-1559 transaction request from the proof
-        let evm_tx = evm_tx::EvmTx::new(args);
+        let evm_tx =
+            evm_tx::UnsignedEvmTx::from_args(args).map_err(|_| ContractError::InvalidPayload)?;
 
-        let encoded_tx = evm_tx.encode().map_err(|e| ContractError::InvalidPayload)?;
-
-        log!("Constructed EIP-1559 tx hash: {}", encoded_tx.tx_hash);
+        log!("Constructed EIP-1559 tx hash: {}", evm_tx.msg_hash);
         let json = serde_json::json!({
-            "tx_hash": encoded_tx.tx_hash.to_string(),
-            "encoded_tx": encoded_tx.encoded_tx.to_string(),
+            "msg_hash": evm_tx.msg_hash.to_string(),
+            "tx_bytes": evm_tx.tx_bytes.to_string(),
+            "tx_json": evm_tx.tx_json,
         });
 
         Ok(json.to_string())
@@ -78,8 +78,10 @@ impl Contract {
         args.verify_tx(self.signer_chain_id, &self.signer_addr)
             .expect("Failed to verify evm tx proof");
         log!("evm tx proof verified");
+        let evm_tx = evm_tx::UnsignedEvmTx::from_args(args).expect("Failed to construct evm tx");
+        log!("Constructed EIP-1559 tx hash: {}", evm_tx.msg_hash);
         let req = SignRequestArgs {
-            payload_v2: Some(Payload::from_legacy_ecdsa(args.tx_value.to_be_bytes())),
+            payload_v2: Some(Payload::from_legacy_ecdsa(evm_tx.msg_hash.into())),
             path: SETTLEMENT_PATH.to_string(),
             domain_id: Some(DomainId::legacy_ecdsa_id()),
             ..Default::default()

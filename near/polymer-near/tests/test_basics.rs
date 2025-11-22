@@ -1,12 +1,9 @@
 mod common;
-
-use alloy::{
-    consensus::{SignableTransaction, TxEip1559, transaction::RlpEcdsaTx},
-    primitives::{Bytes, PrimitiveSignature, U256, keccak256},
-};
 use common::*;
-use k256::elliptic_curve::{Field, PrimeField, point::DecompressPoint, sec1::ToEncodedPoint};
-use mpc_contract::crypto_shared::SignatureResponse;
+
+use alloy::primitives::{U256, keccak256};
+use polymer_near::evm_tx::EvmTxSig;
+
 use near_sdk::{
     NearToken,
     serde_json::{self, json},
@@ -96,7 +93,7 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
     let test_data = TestTxData::load_from_file("testdata/evm-tx-proof.json")?;
     let args = EVMTxProofArgs::try_from(test_data.proof.clone()).expect("invalid proof");
     let evm_tx = evm_tx::UnsignedEvmTx::from_args(args).expect("failed to construct evm tx");
-    let msg_hash: [u8; 32] = evm_tx.msg_hash.into();
+    let msg_hash: [u8; 32] = evm_tx.msg_hash();
 
     // Initialize polymer contract
     ws.user_account
@@ -188,7 +185,7 @@ async fn test_tx_assembly() -> Result<(), Box<dyn std::error::Error>> {
     let test_data = TestTxData::load_from_file("testdata/evm-tx-proof.json")?;
     let args = EVMTxProofArgs::try_from(test_data.proof.clone()).expect("invalid proof");
     let evm_tx = evm_tx::UnsignedEvmTx::from_args(args).expect("failed to construct evm tx");
-    let msg_hash: [u8; 32] = evm_tx.msg_hash.into();
+    let msg_hash: [u8; 32] = evm_tx.msg_hash();
 
     // Initialize polymer contract
     ws.user_account
@@ -253,36 +250,17 @@ async fn test_tx_assembly() -> Result<(), Box<dyn std::error::Error>> {
     let recovered_eth_address = mpc.recover_eth_address(&returned_signature, &msg_hash)?;
     mpc.verify_addresses_match(&expected_eth_address, &recovered_eth_address)?;
 
-    // Get raw tx from validation result
-    let validation_result = ws
-        .user_account
-        .call(ws.polymer_contract.id(), "validate_evm_tx_proof")
-        .args_json(json!({"proof": test_data.proof.to_vec()}))
-        .max_gas()
-        .transact()
-        .await?;
-    validation_result.assert_success();
-    let validation_result: evm_tx::ValidationResult =
-        validation_result.into_result().unwrap().json()?;
-    let raw_tx: TxEip1559 = serde_json::from_str(&validation_result.tx_json)?;
-    println!("raw tx: {}", serde_json::to_string_pretty(&raw_tx)?);
+    // Convert MPC signature to EVM transaction signature
+    let evm_sig = evm_sig_from_mpc_response(returned_signature)?;
 
-    if let SignatureResponse::Secp256k1(sig) = returned_signature {
-        let r_bytes = sig.big_r.affine_point.to_encoded_point(true);
-        let s_bytes = sig.s.scalar.to_bytes();
-        let r = U256::from_be_slice(&r_bytes.as_bytes()[1..33]);
-        let s = U256::from_be_slice(&s_bytes);
-        let parity = sig.recovery_id != 0;
-        let signature = PrimitiveSignature::new(r, s, parity);
-        let signed_tx = raw_tx.into_signed(signature);
-        let mut buf = Vec::with_capacity(signed_tx.eip2718_encoded_length());
-        signed_tx.eip2718_encode(&mut buf);
-        let signed_tx_bytes = Bytes::from(buf);
-        println!("signed tx bytes: {}", signed_tx_bytes);
-        let derived_tx_hash = keccak256(&signed_tx_bytes);
-        println!("derived tx hash: {}", derived_tx_hash);
-        assert_eq!(&derived_tx_hash, signed_tx.hash());
-    }
+    // Assemble signed transaction from unsigned tx + signature
+    let signed_evm_tx = evm_tx.into_signed(evm_sig)?;
+    let signed_tx_bytes = signed_evm_tx.to_broadcast_bytes();
+    println!("signed tx bytes: {}", signed_tx_bytes);
+
+    let derived_tx_hash = keccak256(&signed_tx_bytes);
+    println!("derived tx hash: {}", derived_tx_hash);
+    assert_eq!(&derived_tx_hash, signed_evm_tx.signed_tx.hash());
 
     Ok(())
 }

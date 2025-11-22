@@ -1,4 +1,4 @@
-use alloy::primitives::Bytes;
+use alloy::primitives::{Bytes, hex};
 use near_sdk::{AccountId, Gas, NearToken, PanicOnDefault, env, log, near, serde_json};
 use tx_proof::{EVMTxProofArgs, Result};
 
@@ -61,7 +61,10 @@ impl Contract {
         let evm_tx =
             evm_tx::UnsignedEvmTx::from_args(args).map_err(|_| ContractError::InvalidPayload)?;
 
-        log!("Constructed EIP-1559 tx hash: {}", evm_tx.msg_hash);
+        log!(
+            "Constructed EIP-1559 tx hash: 0x{}",
+            hex::encode(evm_tx.msg_hash())
+        );
         Ok(evm_tx.into())
     }
 
@@ -74,9 +77,12 @@ impl Contract {
             .expect("Failed to verify evm tx proof");
         log!("evm tx proof verified");
         let evm_tx = evm_tx::UnsignedEvmTx::from_args(args).expect("Failed to construct evm tx");
-        log!("Constructed EIP-1559 tx hash: {}", evm_tx.msg_hash);
+        log!(
+            "Constructed EIP-1559 tx hash: 0x{}",
+            hex::encode(evm_tx.msg_hash())
+        );
         let req = SignRequestArgs {
-            payload_v2: Some(Payload::from_legacy_ecdsa(evm_tx.msg_hash.into())),
+            payload_v2: Some(Payload::from_legacy_ecdsa(evm_tx.msg_hash().into())),
             path: SETTLEMENT_PATH.to_string(),
             domain_id: Some(DomainId::legacy_ecdsa_id()),
             ..Default::default()

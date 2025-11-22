@@ -1,13 +1,15 @@
-use crate::EthHash;
-use crate::tx_proof::EVMTxProofArgs;
 use alloy::consensus::transaction::RlpEcdsaTx;
-use alloy::primitives::{Address, Bytes, keccak256};
+use alloy::consensus::{SignableTransaction, Signed, TxEip1559};
+use alloy::primitives::{Address, Bytes, PrimitiveSignature, U256, hex, keccak256};
 use alloy::rpc::types::TransactionRequest;
 use anyhow::Result;
 use near_sdk::borsh::{BorshDeserialize, BorshSerialize};
 use near_sdk::serde::{Deserialize, Serialize};
 use near_sdk::{NearSchema, serde_json};
 
+use crate::tx_proof::EVMTxProofArgs;
+
+/// Result returned from transaction validation
 #[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize, NearSchema)]
 #[borsh(crate = "near_sdk::borsh")]
 #[serde(crate = "near_sdk::serde")]
@@ -16,60 +18,83 @@ pub struct ValidationResult {
     pub tx_json: String,
 }
 
+/// Unsigned EVM transaction
 pub struct UnsignedEvmTx {
-    tx_request: TransactionRequest,
-    /// the payload to be signed
-    pub msg_hash: EthHash,
-    pub tx_bytes: Bytes,
-    pub tx_json: String,
+    pub tx: TxEip1559,
 }
 
 impl UnsignedEvmTx {
     pub fn from_args(args: EVMTxProofArgs) -> Result<Self> {
         let tx_request = from_args(args);
         let typed_tx = tx_request
-            .clone()
             .build_typed_tx()
             .map_err(|_| anyhow::anyhow!("Failed to build typed transaction"))?;
         let tx = typed_tx
             .eip1559()
-            .ok_or_else(|| anyhow::anyhow!("Failed to convert to EIP-1559 transaction"))?;
-        let mut buffer = Vec::with_capacity(tx.rlp_encoded_length());
-        tx.rlp_encode(&mut buffer);
-        let tx_hash = keccak256(&buffer);
-        let encoded_tx = Bytes::from(buffer);
-        let raw_tx = serde_json::to_string(&tx).unwrap();
-        Ok(Self {
-            tx_request,
-            msg_hash: tx_hash,
-            tx_bytes: encoded_tx,
-            tx_json: raw_tx,
-        })
+            .ok_or_else(|| anyhow::anyhow!("Failed to convert to EIP-1559 transaction"))?
+            .clone();
+        Ok(Self { tx })
+    }
+
+    /// Assemble a signed transaction from ECDSA signature
+    pub fn into_signed(self, signature: impl Into<PrimitiveSignature>) -> Result<SignedEvmTx> {
+        let signed_tx = self.tx.into_signed(signature.into());
+        Ok(SignedEvmTx { signed_tx })
+    }
+
+    /// Get RLP encoded bytes of the unsigned transaction (preimage of the message hash)
+    pub fn rlp_encoded(&self) -> Bytes {
+        let mut buffer = Vec::with_capacity(self.tx.rlp_encoded_length());
+        self.tx.rlp_encode(&mut buffer);
+        Bytes::from(buffer)
+    }
+
+    /// Get the message hash to be signed (keccak256 of RLP encoded tx)
+    pub fn msg_hash(&self) -> [u8; 32] {
+        keccak256(self.rlp_encoded().as_ref()).into()
+    }
+
+    /// Get JSON representation of the transaction
+    pub fn tx_json(&self) -> String {
+        serde_json::to_string(&self.tx).expect("Failed to serialize TxEip1559")
     }
 }
 
 impl From<UnsignedEvmTx> for ValidationResult {
     fn from(tx: UnsignedEvmTx) -> Self {
         Self {
-            msg_hash: tx.msg_hash.to_string(),
-            tx_json: tx.tx_json,
+            msg_hash: hex::encode_prefixed(tx.msg_hash()),
+            tx_json: tx.tx_json(),
         }
     }
 }
 
-fn from_args(args: EVMTxProofArgs) -> TransactionRequest {
-    TransactionRequest {
-        chain_id: Some(args.chain_id),
-        from: Some(Address::from(args.tx_from).into()),
-        to: Some(Address::from(args.tx_to).into()),
-        nonce: Some(args.tx_nonce),
-        value: Some(args.tx_value),
-        input: args.tx_data.into(),
-        max_priority_fee_per_gas: Some(4),
-        max_fee_per_gas: Some(50_000_000_000), // 50 Gwei default max fee
-        gas: Some(22_000),                     // 22k gas default limit
-        transaction_type: Some(TxType::Eip1559.into()),
-        ..Default::default()
+/// Signed EVM transaction ready for broadcasting
+pub struct SignedEvmTx {
+    pub signed_tx: Signed<TxEip1559>,
+}
+
+impl SignedEvmTx {
+    /// Get EIP-2718 encoded bytes for broadcasting (0x02 || RLP(...))
+    pub fn to_broadcast_bytes(&self) -> Bytes {
+        let mut buf = Vec::with_capacity(self.signed_tx.eip2718_encoded_length());
+        self.signed_tx.eip2718_encode(&mut buf);
+        Bytes::from(buf)
+    }
+}
+
+/// ECDSA signature for EVM transactions
+#[derive(Debug, Clone)]
+pub struct EvmTxSig {
+    pub r: U256,
+    pub s: U256,
+    pub v: u8,
+}
+
+impl From<EvmTxSig> for PrimitiveSignature {
+    fn from(sig: EvmTxSig) -> Self {
+        let parity = sig.v != 0;
+        PrimitiveSignature::new(sig.r, sig.s, parity)
     }
 }
 
@@ -101,5 +126,21 @@ pub enum TxType {
 impl From<TxType> for u8 {
     fn from(value: TxType) -> Self {
         value as Self
+    }
+}
+
+fn from_args(args: EVMTxProofArgs) -> TransactionRequest {
+    TransactionRequest {
+        chain_id: Some(args.chain_id),
+        from: Some(Address::from(args.tx_from).into()),
+        to: Some(Address::from(args.tx_to).into()),
+        nonce: Some(args.tx_nonce),
+        value: Some(args.tx_value),
+        input: args.tx_data.into(),
+        max_priority_fee_per_gas: Some(4),
+        max_fee_per_gas: Some(50_000_000_000), // 50 Gwei default max fee
+        gas: Some(22_000),                     // 22k gas default limit
+        transaction_type: Some(TxType::Eip1559.into()),
+        ..Default::default()
     }
 }

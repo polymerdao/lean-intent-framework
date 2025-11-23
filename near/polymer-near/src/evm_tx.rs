@@ -58,6 +58,11 @@ impl UnsignedEvmTx {
     pub fn tx_json(&self) -> String {
         serde_json::to_string(&self.tx).expect("Failed to serialize TxEip1559")
     }
+
+    /// Get JSON value representation of the transaction
+    pub fn tx_value(&self) -> serde_json::Value {
+        serde_json::to_value(&self.tx).expect("Failed to serialize TxEip1559 to Value")
+    }
 }
 
 impl From<UnsignedEvmTx> for ValidationResult {

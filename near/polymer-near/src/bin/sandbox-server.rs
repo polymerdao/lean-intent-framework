@@ -79,6 +79,20 @@ struct CallResponse {
     error: Option<String>,
 }
 
+#[derive(Serialize)]
+struct SettleResponseData {
+    unsigned_tx: serde_json::Value,
+    signed_tx_bytes: String,
+    tx_hash: String,
+}
+
+struct SettleResult {
+    execution_result: near_workspaces::result::ExecutionFinalResult,
+    unsigned_tx: serde_json::Value,
+    signed_tx_bytes: String,
+    tx_hash: String,
+}
+
 #[derive(Deserialize)]
 struct TxResultRequest {
     sender_id: String,
@@ -233,27 +247,44 @@ async fn tx_async_handler(
             // Handle MPC signature response for settle method (polymer only)
             if contract_name == "polymer" && payload.method == "settle" {
                 if let Some(mpc) = &state.workspace.mpc {
-                    handle_settle_mpc_signature(
+                    match handle_settle_with_tx_assembly(
                         mpc,
                         &payload.params,
                         &state.config.polymer.settlement_path,
                         &contract_id,
+                        status,
                     )
-                    .await;
+                    .await
+                    {
+                        Ok(sr) => {
+                            return Ok((
+                                sr.execution_result,
+                                Some(sr.unsigned_tx),
+                                Some(sr.signed_tx_bytes),
+                                Some(sr.tx_hash),
+                            ));
+                        }
+                        Err(e) => {
+                            return Err(near_workspaces::error::Error::custom(
+                                near_workspaces::error::ErrorKind::Io,
+                                e,
+                            ));
+                        }
+                    }
                 }
             }
 
-            status.await
+            status.await.map(|r| (r, None, None, None))
         }))
     })
     .await
     .expect("spawn_blocking failed");
 
-    exe_result_to_response(result)
+    exe_result_to_response_with_tx_data(result)
 }
 
 async fn tx_result_handler(
-    State(state): State<AppState>,
+    State(_state): State<AppState>,
     Json(payload): Json<TxResultRequest>,
 ) -> impl IntoResponse {
     println!(
@@ -270,37 +301,90 @@ async fn tx_result_handler(
     )
 }
 
-// Handle MPC signature submission for settle method
-async fn handle_settle_mpc_signature(
+// Handle MPC signature submission and tx assembly for settle method
+async fn handle_settle_with_tx_assembly(
     mpc: &MPCTestContext,
     params: &serde_json::Value,
     settlement_path: &str,
     polymer_contract_id: &near_sdk::AccountId,
-) {
-    use alloy::primitives::Bytes;
-    use polymer_near::tx_proof::EVMTxProofArgs;
+    status: near_workspaces::operations::TransactionStatus,
+) -> anyhow::Result<SettleResult> {
+    use alloy::primitives::{Bytes, keccak256};
+    use polymer_near::{evm_tx, tx_proof::EVMTxProofArgs};
 
-    // Extract tx_value from proof
-    if let Some(proof_vec) = params.get("proof").and_then(|p| p.as_array()) {
-        let proof_bytes: Vec<u8> = proof_vec
-            .iter()
-            .filter_map(|v| v.as_u64().map(|n| n as u8))
-            .collect();
-        let proof = Bytes::from(proof_bytes);
+    // Extract proof and create unsigned EVM tx
+    let proof_vec = params
+        .get("proof")
+        .and_then(|p| p.as_array())
+        .ok_or_else(|| anyhow::anyhow!("Missing or invalid proof parameter"))?;
 
-        if let Ok(args) = EVMTxProofArgs::try_from(proof) {
-            // Create signature request and response
-            if let Ok((sign_request, sign_response)) =
-                mpc.create_signature_for_settle(polymer_contract_id, args.tx_value, settlement_path)
-            {
-                println!("Submitting MPC signature response for settle...");
-                // Submit signature response to MPC contract
-                let _ = mpc
-                    .submit_signature_response(&sign_request, &sign_response)
-                    .await;
-            }
-        }
+    let proof_bytes: Vec<u8> = proof_vec
+        .iter()
+        .filter_map(|v| v.as_u64().map(|n| n as u8))
+        .collect();
+    let proof = Bytes::from(proof_bytes);
+
+    let args = EVMTxProofArgs::try_from(proof)
+        .map_err(|e| anyhow::anyhow!("Failed to parse proof: {}", e))?;
+
+    // Create unsigned EVM tx from proof args
+    let evm_tx = evm_tx::UnsignedEvmTx::from_args(args)
+        .map_err(|e| anyhow::anyhow!("Failed to create unsigned tx: {}", e))?;
+
+    let msg_hash: [u8; 32] = evm_tx.msg_hash();
+    let unsigned_tx_value = evm_tx.tx_value();
+
+    // Create signature request and response
+    let (sign_request, sign_response) =
+        mpc.create_signature_for_settle(polymer_contract_id, msg_hash, settlement_path)?;
+
+    println!("Submitting MPC signature response for settle...");
+    // Submit signature response to MPC contract
+    mpc.submit_signature_response(&sign_request, &sign_response)
+        .await?;
+
+    // Wait for the promise to resolve and get the signature
+    let result = status.await?;
+
+    if !result.is_success() {
+        anyhow::bail!(
+            "Settle transaction failed: {:#?}",
+            result.into_result().unwrap_err()
+        );
     }
+
+    let returned_signature = result
+        .clone()
+        .json::<mpc_contract::crypto_shared::SignatureResponse>()
+        .map_err(|e| anyhow::anyhow!("Failed to parse signature response: {}", e))?;
+
+    // Convert MPC signature to EVM transaction signature
+    let evm_sig = evm_sig_from_mpc_response(returned_signature)
+        .map_err(|e| anyhow::anyhow!("Failed to convert signature: {}", e))?;
+
+    // Assemble signed transaction from unsigned tx + signature
+    let signed_evm_tx = evm_tx
+        .into_signed(evm_sig)
+        .map_err(|e| anyhow::anyhow!("Failed to sign transaction: {}", e))?;
+
+    let signed_tx_bytes = signed_evm_tx.to_broadcast_bytes();
+    let derived_tx_hash = keccak256(&signed_tx_bytes);
+
+    println!("✓ Assembled signed EVM transaction");
+    println!(
+        "  Unsigned tx: {}",
+        serde_json::to_string(&unsigned_tx_value).unwrap_or_default()
+    );
+    println!("  Signed tx bytes: {}", signed_tx_bytes);
+    println!("  Tx hash: {}", derived_tx_hash);
+
+    // Return success with assembled tx data
+    Ok(SettleResult {
+        execution_result: result,
+        unsigned_tx: unsigned_tx_value,
+        signed_tx_bytes: signed_tx_bytes.to_string(),
+        tx_hash: format!("0x{}", hex::encode(derived_tx_hash)),
+    })
 }
 
 async fn escrow_evm_handler(
@@ -443,6 +527,59 @@ fn exe_result_to_response(
                     result: result.json::<serde_json::Value>().ok(),
                     error: None,
                 })
+            } else {
+                Json(CallResponse {
+                    success: false,
+                    result: None,
+                    error: Some(format!("{:#?}", result.into_result().unwrap_err())),
+                })
+            }
+        }
+        Err(e) => Json(CallResponse {
+            success: false,
+            result: None,
+            error: Some(e.to_string()),
+        }),
+    }
+}
+
+// convert near contract execution result with tx assembly data to axum response
+fn exe_result_to_response_with_tx_data(
+    result: Result<
+        (
+            near_workspaces::result::ExecutionFinalResult,
+            Option<serde_json::Value>,
+            Option<String>,
+            Option<String>,
+        ),
+        near_workspaces::error::Error,
+    >,
+) -> Json<CallResponse> {
+    match result {
+        Ok((result, unsigned_tx, signed_tx_bytes, tx_hash)) => {
+            if result.is_success() {
+                // Only create SettleResponseData if we have all tx assembly data
+                if let (Some(unsigned_tx), Some(signed_tx_bytes), Some(tx_hash)) =
+                    (unsigned_tx, signed_tx_bytes, tx_hash)
+                {
+                    let settle_data = SettleResponseData {
+                        unsigned_tx,
+                        signed_tx_bytes,
+                        tx_hash,
+                    };
+                    Json(CallResponse {
+                        success: true,
+                        result: serde_json::to_value(settle_data).ok(),
+                        error: None,
+                    })
+                } else {
+                    // Fallback to regular response if tx assembly data is missing
+                    Json(CallResponse {
+                        success: true,
+                        result: result.json::<serde_json::Value>().ok(),
+                        error: None,
+                    })
+                }
             } else {
                 Json(CallResponse {
                     success: false,

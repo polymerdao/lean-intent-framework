@@ -79,15 +79,23 @@ struct CallResponse {
     error: Option<String>,
 }
 
-#[derive(Serialize)]
-struct SettleResponseData {
-    unsigned_tx: serde_json::Value,
-    signed_tx_bytes: String,
-    tx_hash: String,
+fn to_response(result: Result<serde_json::Value, String>) -> Json<CallResponse> {
+    match result {
+        Ok(value) => Json(CallResponse {
+            success: true,
+            result: Some(value),
+            error: None,
+        }),
+        Err(e) => Json(CallResponse {
+            success: false,
+            result: None,
+            error: Some(e),
+        }),
+    }
 }
 
-struct SettleResult {
-    execution_result: near_workspaces::result::ExecutionFinalResult,
+#[derive(Serialize)]
+struct SettleResponseData {
     unsigned_tx: serde_json::Value,
     signed_tx_bytes: String,
     tx_hash: String,
@@ -130,11 +138,7 @@ async fn tx_handler(
         "polymer" => state.workspace.polymer_contract.id(),
         "mpc" => state.workspace.mpc().mpc_contract.id(),
         _ => {
-            return Json(CallResponse {
-                success: false,
-                result: None,
-                error: Some(format!("Unknown contract: {}", contract_name)),
-            });
+            return to_response(Err(format!("Unknown contract: {}", contract_name)));
         }
     };
 
@@ -165,11 +169,7 @@ async fn view_handler(
         "polymer" => state.workspace.polymer_contract.id(),
         "mpc" => state.workspace.mpc().mpc_contract.id(),
         _ => {
-            return Json(CallResponse {
-                success: false,
-                result: None,
-                error: Some(format!("Unknown contract: {}", contract_name)),
-            });
+            return to_response(Err(format!("Unknown contract: {}", contract_name)));
         }
     };
 
@@ -181,19 +181,11 @@ async fn view_handler(
         .await;
 
     match result {
-        Ok(view_result) => {
-            let json_result = view_result.json::<serde_json::Value>().ok();
-            Json(CallResponse {
-                success: true,
-                result: json_result,
-                error: None,
-            })
-        }
-        Err(e) => Json(CallResponse {
-            success: false,
-            result: None,
-            error: Some(e.to_string()),
-        }),
+        Ok(view_result) => match view_result.json::<serde_json::Value>() {
+            Ok(value) => to_response(Ok(value)),
+            Err(e) => to_response(Err(format!("Failed to parse view result: {}", e))),
+        },
+        Err(e) => to_response(Err(e.to_string())),
     }
 }
 
@@ -211,17 +203,11 @@ async fn tx_async_handler(
     let contract_id = match contract_name.as_str() {
         "polymer" => state.workspace.polymer_contract.id().clone(),
         "mpc" => state.workspace.mpc().mpc_contract.id().clone(),
-        _ => {
-            return Json(CallResponse {
-                success: false,
-                result: None,
-                error: Some(format!("Unknown contract: {}", contract_name)),
-            });
-        }
+        _ => return to_response(Err(format!("Unknown contract: {}", contract_name))),
     };
 
     // Use spawn_blocking to handle !Send future from transact_async
-    let result = tokio::task::spawn_blocking(move || {
+    let response = tokio::task::spawn_blocking(move || {
         let rt = tokio::runtime::Handle::current();
         let local = tokio::task::LocalSet::new();
 
@@ -239,7 +225,7 @@ async fn tx_async_handler(
             }
 
             let status: near_workspaces::operations::TransactionStatus =
-                call.transact_async().await?;
+                call.transact_async().await.map_err(|e| e.to_string())?;
 
             // Sleep to allow async processing; necessary for promise to resolve
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -247,7 +233,7 @@ async fn tx_async_handler(
             // Handle MPC signature response for settle method (polymer only)
             if contract_name == "polymer" && payload.method == "settle" {
                 if let Some(mpc) = &state.workspace.mpc {
-                    match handle_settle_with_tx_assembly(
+                    return handle_settle_with_tx_assembly(
                         mpc,
                         &payload.params,
                         &state.config.polymer.settlement_path,
@@ -255,32 +241,25 @@ async fn tx_async_handler(
                         status,
                     )
                     .await
-                    {
-                        Ok(sr) => {
-                            return Ok((
-                                sr.execution_result,
-                                Some(sr.unsigned_tx),
-                                Some(sr.signed_tx_bytes),
-                                Some(sr.tx_hash),
-                            ));
-                        }
-                        Err(e) => {
-                            return Err(near_workspaces::error::Error::custom(
-                                near_workspaces::error::ErrorKind::Io,
-                                e,
-                            ));
-                        }
-                    }
+                    .map_err(|e| e.to_string());
                 }
             }
 
-            status.await.map(|r| (r, None, None, None))
+            // For non-settle methods, convert ExecutionFinalResult to Result<Value, String>
+            let result = status.await.map_err(|e| e.to_string())?;
+            if result.is_success() {
+                result
+                    .json::<serde_json::Value>()
+                    .map_err(|e| format!("Failed to parse result: {}", e))
+            } else {
+                Err(format!("{:#?}", result.into_result().unwrap_err()))
+            }
         }))
     })
     .await
     .expect("spawn_blocking failed");
 
-    exe_result_to_response_with_tx_data(result)
+    to_response(response)
 }
 
 async fn tx_result_handler(
@@ -308,7 +287,7 @@ async fn handle_settle_with_tx_assembly(
     settlement_path: &str,
     polymer_contract_id: &near_sdk::AccountId,
     status: near_workspaces::operations::TransactionStatus,
-) -> anyhow::Result<SettleResult> {
+) -> anyhow::Result<serde_json::Value> {
     use alloy::primitives::{Bytes, keccak256};
     use polymer_near::{evm_tx, tx_proof::EVMTxProofArgs};
 
@@ -378,13 +357,15 @@ async fn handle_settle_with_tx_assembly(
     println!("  Signed tx bytes: {}", signed_tx_bytes);
     println!("  Tx hash: {}", derived_tx_hash);
 
-    // Return success with assembled tx data
-    Ok(SettleResult {
-        execution_result: result,
+    // Build and return CallResponse with tx assembly data
+    let settle_data = SettleResponseData {
         unsigned_tx: unsigned_tx_value,
         signed_tx_bytes: signed_tx_bytes.to_string(),
-        tx_hash: format!("0x{}", hex::encode(derived_tx_hash)),
-    })
+        tx_hash: derived_tx_hash.to_string(),
+    };
+
+    Ok(serde_json::to_value(settle_data)
+        .map_err(|e| anyhow::anyhow!("Failed to serialize settle data: {}", e))?)
 }
 
 async fn escrow_evm_handler(
@@ -519,81 +500,20 @@ async fn initialize_workspace(config: &Config) -> anyhow::Result<Workspace> {
 fn exe_result_to_response(
     result: Result<near_workspaces::result::ExecutionFinalResult, near_workspaces::error::Error>,
 ) -> Json<CallResponse> {
-    match result {
+    let converted = match result {
         Ok(result) => {
             if result.is_success() {
-                Json(CallResponse {
-                    success: true,
-                    result: result.json::<serde_json::Value>().ok(),
-                    error: None,
-                })
-            } else {
-                Json(CallResponse {
-                    success: false,
-                    result: None,
-                    error: Some(format!("{:#?}", result.into_result().unwrap_err())),
-                })
-            }
-        }
-        Err(e) => Json(CallResponse {
-            success: false,
-            result: None,
-            error: Some(e.to_string()),
-        }),
-    }
-}
-
-// convert near contract execution result with tx assembly data to axum response
-fn exe_result_to_response_with_tx_data(
-    result: Result<
-        (
-            near_workspaces::result::ExecutionFinalResult,
-            Option<serde_json::Value>,
-            Option<String>,
-            Option<String>,
-        ),
-        near_workspaces::error::Error,
-    >,
-) -> Json<CallResponse> {
-    match result {
-        Ok((result, unsigned_tx, signed_tx_bytes, tx_hash)) => {
-            if result.is_success() {
-                // Only create SettleResponseData if we have all tx assembly data
-                if let (Some(unsigned_tx), Some(signed_tx_bytes), Some(tx_hash)) =
-                    (unsigned_tx, signed_tx_bytes, tx_hash)
-                {
-                    let settle_data = SettleResponseData {
-                        unsigned_tx,
-                        signed_tx_bytes,
-                        tx_hash,
-                    };
-                    Json(CallResponse {
-                        success: true,
-                        result: serde_json::to_value(settle_data).ok(),
-                        error: None,
-                    })
-                } else {
-                    // Fallback to regular response if tx assembly data is missing
-                    Json(CallResponse {
-                        success: true,
-                        result: result.json::<serde_json::Value>().ok(),
-                        error: None,
-                    })
+                match result.json::<serde_json::Value>() {
+                    Ok(value) => Ok(value),
+                    Err(e) => Err(format!("Failed to parse result: {}", e)),
                 }
             } else {
-                Json(CallResponse {
-                    success: false,
-                    result: None,
-                    error: Some(format!("{:#?}", result.into_result().unwrap_err())),
-                })
+                Err(format!("{:#?}", result.into_result().unwrap_err()))
             }
         }
-        Err(e) => Json(CallResponse {
-            success: false,
-            result: None,
-            error: Some(e.to_string()),
-        }),
-    }
+        Err(e) => Err(e.to_string()),
+    };
+    to_response(converted)
 }
 
 #[tokio::main]

@@ -2,7 +2,7 @@ mod common;
 use common::*;
 
 use alloy::primitives::{U256, keccak256};
-use polymer_near::evm_tx::EvmTxSig;
+use polymer_near::evm_tx::{EvmTxSig, Order};
 
 use near_sdk::{
     NearToken,
@@ -111,7 +111,7 @@ async fn test_settle() -> Result<(), Box<dyn std::error::Error>> {
     let status = ws
         .user_account
         .call(ws.polymer_contract.id(), "settle")
-        .args_json(json!({"proof": test_data.proof.to_vec()}))
+        .args_json(json!({"proof": test_data.proof.to_vec(), "order": Order::default()}))
         .deposit(NearToken::from_yoctonear(1))
         .max_gas()
         .transact_async()
@@ -203,7 +203,7 @@ async fn test_tx_assembly() -> Result<(), Box<dyn std::error::Error>> {
     let status = ws
         .user_account
         .call(ws.polymer_contract.id(), "settle")
-        .args_json(json!({"proof": test_data.proof.to_vec()}))
+        .args_json(json!({"proof": test_data.proof.to_vec(), "order": Order::default()}))
         .deposit(NearToken::from_yoctonear(1))
         .max_gas()
         .transact_async()

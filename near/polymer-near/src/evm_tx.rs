@@ -9,6 +9,27 @@ use near_sdk::{NearSchema, serde_json};
 
 use crate::tx_proof::EVMTxProofArgs;
 
+/// User order
+#[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize, NearSchema, Default)]
+#[borsh(crate = "near_sdk::borsh")]
+pub struct Order {
+    pub input_chain_id: u64,
+    pub input_escrow_address: [u8; 20],
+    /// uint256 in Wei
+    pub input_value: Vec<u8>,
+    pub output_chain_id: u64,
+    pub output_recipient: [u8; 20],
+    pub output_value: Vec<u8>,
+    pub solver_address: [u8; 20],
+}
+
+impl Order {
+    pub fn order_hash(&self) -> [u8; 32] {
+        let bz = serde_json::to_vec(self).unwrap_or_else(|_| vec![]);
+        keccak256(&bz).into()
+    }
+}
+
 /// Result returned from transaction validation
 #[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize, NearSchema)]
 #[borsh(crate = "near_sdk::borsh")]

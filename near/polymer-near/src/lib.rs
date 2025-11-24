@@ -8,7 +8,7 @@ pub mod tx_proof;
 mod mpc;
 use mpc::{DomainId, Payload, SignRequestArgs};
 
-use crate::tx_proof::ContractError;
+use crate::{evm_tx::Order, tx_proof::ContractError};
 pub use evm_tx::{UnsignedEvmTx, ValidationResult};
 
 /// EVM hash type, bytes32, aka bits-256
@@ -70,7 +70,7 @@ impl Contract {
 
     #[handle_result]
     #[payable]
-    pub fn settle(&mut self, proof: Vec<u8>) {
+    pub fn settle(&mut self, proof: Vec<u8>, order: Order) {
         let args =
             EVMTxProofArgs::try_from(Bytes::from(proof)).expect("Failed to decode evm tx proof");
         args.verify_tx(self.signer_chain_id, &self.signer_addr)
@@ -81,6 +81,8 @@ impl Contract {
             "Constructed EIP-1559 tx hash: 0x{}",
             hex::encode(evm_tx.msg_hash())
         );
+        let order_hash = order.order_hash();
+        log!("order hash: 0x{}", hex::encode(order_hash));
         let req = SignRequestArgs {
             payload_v2: Some(Payload::from_legacy_ecdsa(evm_tx.msg_hash().into())),
             path: SETTLEMENT_PATH.to_string(),

@@ -418,6 +418,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires testdata/evm-tx-proof.json"]
     fn test_decode_tx_proof() {
         let raw_data = std::fs::read_to_string("testdata/evm-tx-proof.json")
             .expect("Failed to read test data file");
@@ -445,6 +446,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires testdata/evm-tx-proof.json"]
     fn test_verify_tx() {
         let raw_data = std::fs::read_to_string("testdata/evm-tx-proof.json")
             .expect("Failed to read test data file");

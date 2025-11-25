@@ -3,7 +3,6 @@
 //! This service provides a simple REST API for publishing and discovering orders.
 //! Orders are stored in-memory and indexed by their order_id (hash).
 
-use alloy::primitives::keccak256;
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -11,57 +10,10 @@ use axum::{
     response::IntoResponse,
     routing::{delete, get, post},
 };
-use borsh::{BorshDeserialize, BorshSerialize};
+use order_server::StandardOrder;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
-
-/// MandateOutput represents a single output requirement in an order.
-#[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize, Clone, Debug)]
-pub struct MandateOutput {
-    pub oracle: [u8; 32],
-    pub settler: [u8; 32],
-    pub chain_id: u64,
-    pub token: [u8; 32],
-    pub amount: [u8; 32],
-    pub recipient: [u8; 32],
-    #[serde(default)]
-    pub callback_data: Vec<u8>,
-    #[serde(default)]
-    pub context: Vec<u8>,
-}
-
-/// Input pair representing [token, amount] for an order input
-#[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize, Clone, Debug)]
-pub struct InputPair {
-    pub token: [u8; 32],
-    pub amount: [u8; 32],
-}
-
-/// StandardOrder represents a complete OIF order.
-#[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize, Clone, Debug)]
-pub struct StandardOrder {
-    pub user: [u8; 20],
-    pub nonce: [u8; 32],
-    pub origin_chain_id: u64,
-    pub expires: u32,
-    pub fill_deadline: u32,
-    pub input_oracle: [u8; 20],
-    pub inputs: Vec<InputPair>,
-    pub outputs: Vec<MandateOutput>,
-}
-
-impl StandardOrder {
-    /// Compute the order identifier using Borsh serialization + keccak256
-    pub fn order_identifier(&self, chain_id: u64, escrow_address: &[u8; 20]) -> [u8; 32] {
-        let order_bytes = borsh::to_vec(self).expect("Failed to serialize order");
-        let mut packed = Vec::with_capacity(order_bytes.len() + 8 + 20);
-        packed.extend_from_slice(&order_bytes);
-        packed.extend_from_slice(&chain_id.to_le_bytes());
-        packed.extend_from_slice(escrow_address);
-        keccak256(&packed).into()
-    }
-}
 
 /// Request to create a new order
 #[derive(Deserialize)]

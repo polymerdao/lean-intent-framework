@@ -57,6 +57,38 @@ impl UnsignedEvmTx {
         Ok(Self { tx })
     }
 
+    /// Create a release transaction (simple ETH transfer from escrow to solver)
+    pub fn from_release(
+        chain_id: u64,
+        from: [u8; 20],
+        to: [u8; 20],
+        value: U256,
+        nonce: u64,
+    ) -> Result<Self> {
+        let tx_request = TransactionRequest {
+            chain_id: Some(chain_id),
+            from: Some(Address::from(from).into()),
+            to: Some(Address::from(to).into()),
+            nonce: Some(nonce),
+            value: Some(value),
+            input: Bytes::new().into(),
+            max_priority_fee_per_gas: Some(4),
+            max_fee_per_gas: Some(50_000_000_000), // 50 Gwei default max fee
+            gas: Some(21_000),                     // 21k gas for simple transfer
+            transaction_type: Some(TxType::Eip1559.into()),
+            ..Default::default()
+        };
+
+        let typed_tx = tx_request
+            .build_typed_tx()
+            .map_err(|_| anyhow::anyhow!("Failed to build typed transaction"))?;
+        let tx = typed_tx
+            .eip1559()
+            .ok_or_else(|| anyhow::anyhow!("Failed to convert to EIP-1559 transaction"))?
+            .clone();
+        Ok(Self { tx })
+    }
+
     /// Assemble a signed transaction from ECDSA signature
     pub fn into_signed(self, signature: impl Into<PrimitiveSignature>) -> Result<SignedEvmTx> {
         let signed_tx = self.tx.into_signed(signature.into());

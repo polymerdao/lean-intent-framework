@@ -22,3 +22,6 @@
 [submodule "near/mpc"]
 	path = near/mpc
 	url = https://github.com/near/mpc
+[submodule "evm_contracts/lib/oif-contracts"]
+	path = evm_contracts/lib/oif-contracts
+	url = https://github.com/openintentsframework/oif-contracts

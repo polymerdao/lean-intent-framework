@@ -18,7 +18,6 @@ use near_sdk::{
     serde_json::{self, json},
 };
 use near_workspaces::{Account, Contract, Worker, network::Sandbox, result::ExecutionFinalResult};
-use polymer_near::evm_tx::EvmTxSig;
 use sha3::{Digest, Keccak256};
 use tokio::sync::OnceCell;
 
@@ -492,18 +491,3 @@ pub fn recover_eth_address_from_signature(
     }
 }
 
-/// Convert a MPC signature response to an EVM transaction signature
-/// Must be Secp256k1 signature response; or error out
-pub fn evm_sig_from_mpc_response(signature: SignatureResponse) -> anyhow::Result<EvmTxSig> {
-    match signature {
-        SignatureResponse::Secp256k1(sig) => {
-            let r_bytes = sig.big_r.affine_point.to_encoded_point(true);
-            let s_bytes = sig.s.scalar.to_bytes();
-            let r = U256::from_be_slice(&r_bytes.as_bytes()[1..33]);
-            let s = U256::from_be_slice(&s_bytes);
-            let v = sig.recovery_id;
-            Ok(EvmTxSig { r, s, v })
-        }
-        _ => anyhow::bail!("Expected Secp256k1 signature"),
-    }
-}

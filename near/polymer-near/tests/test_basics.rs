@@ -1,5 +1,8 @@
 mod common;
+mod generate_testdata;
+
 use common::*;
+use generate_testdata::{generate_settle_test_data, SettleTestData};
 
 use alloy::primitives::{U256, keccak256};
 use polymer_near::evm_tx::{EvmTxSig, Order};
@@ -272,77 +275,158 @@ async fn test_tx_assembly() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Test the new two-proof settle() method with StandardOrder
 ///
-/// This test requires:
-/// - cargo-near CLI installed
-/// - Two proof test data files with matching order_ids
-/// - The proofs must contain order_id in calldata[4..36]
+/// This test validates the full settle() flow:
+/// 1. Proofs are verified onchain (IAVL membership + signature)
+/// 2. Order ID is properly matched between escrow and fill proofs
+/// 3. Fill outputs are validated (chain_id, recipient, amount)
+/// 4. Correct MPC signature transaction is produced
 #[tokio::test]
-#[ignore = "requires cargo-near CLI and two-proof testdata"]
+#[ignore = "requires cargo-near CLI"]
 async fn test_settle_two_proof() -> Result<(), Box<dyn std::error::Error>> {
     let ws = Workspace::with_mpc().await?;
     let mpc = ws.mpc();
 
-    // Create a StandardOrder
-    let escrow_address: [u8; 20] = [0x33; 20];
-    let solver: [u8; 20] = [0x44; 20];
-    let chain_id = 11155111u64; // Sepolia
+    // Generate test data with shared signer and properly configured proofs
+    let escrow_chain_id = 11155111u64; // Sepolia
+    let fill_chain_id = 84532u64; // Base Sepolia
+    let signer_chain_id = 901u64; // Polymer
 
-    let order = StandardOrder {
-        user: [0x11; 20],
-        nonce: u64_to_u256_bytes(1),
-        origin_chain_id: chain_id,
-        expires: 1700000000,
-        fill_deadline: 1699999000,
-        input_oracle: [0x22; 20],
-        inputs: vec![InputPair {
-            token: u64_to_u256_bytes(0),
-            amount: u64_to_u256_bytes(1000000000000000000), // 1 ETH
-        }],
-        outputs: vec![MandateOutput {
-            oracle: [0; 32],
-            settler: [0; 32],
-            chain_id: 84532, // Base Sepolia
-            token: [0; 32],
-            amount: u64_to_u256_bytes(1000000000000000000), // 1 ETH
-            recipient: {
-                let mut r = [0u8; 32];
-                r[12..32].copy_from_slice(&[0x55; 20]); // recipient address
-                r
-            },
-            callback_data: vec![],
-            context: vec![],
-        }],
-    };
+    let test_data = generate_settle_test_data(escrow_chain_id, fill_chain_id, signer_chain_id);
 
-    // Compute the order_id
-    let order_id = order.order_identifier(chain_id, &escrow_address);
-    println!("Computed order_id: 0x{}", hex::encode(order_id));
+    println!("Generated settle test data:");
+    println!("  signer_address: 0x{}", hex::encode(test_data.signer_address));
+    println!("  order_id: 0x{}", hex::encode(test_data.order_id));
+    println!("  escrow_address: 0x{}", hex::encode(test_data.escrow_address));
+    println!("  solver_address: 0x{}", hex::encode(test_data.solver_address));
 
-    // Initialize polymer contract with test signer
-    let signer_addr = [0u8; 20];
+    // Initialize polymer contract with the generated signer
     ws.user_account
         .call(ws.polymer_contract.id(), "new")
         .args_json(json!({
-            "signer_addr": signer_addr,
-            "signer_chain_id": 901u64,
+            "signer_addr": test_data.signer_address,
+            "signer_chain_id": signer_chain_id,
             "mpc_account": mpc.mpc_contract.id()
         }))
         .transact()
         .await?
         .assert_success();
 
-    // Note: To fully test this, we need escrow_proof and fill_proof test data
-    // that contain the matching order_id in their calldata.
-    //
-    // For now, this test validates the contract is properly initialized
-    // and can be called with the new signature.
-    //
-    // TODO: Generate test proof data with:
-    // 1. escrow_proof: User sends ETH to escrow_address with order_id in calldata
-    // 2. fill_proof: Solver sends ETH to recipient with order_id in calldata
+    println!("Contract initialized with signer");
 
-    println!("Test initialized - need proof data to complete settle() test");
-    println!("New settle() signature: settle(escrow_proof, fill_proof, order, escrow_address, solver)");
+    // Compute the expected release tx msg_hash
+    // The contract creates: UnsignedEvmTx::from_release(escrow_chain_id, escrow_address, solver, tx_value, tx_nonce + 1)
+    // We need to match this to verify the MPC request
+    let fill_amount = 1_000_000_000_000_000_000u64; // 1 ETH (matches generate_settle_test_data)
+    let escrow_nonce = 42u64; // matches generate_settle_test_data
+    let release_tx = evm_tx::UnsignedEvmTx::from_release(
+        escrow_chain_id,
+        test_data.escrow_address,
+        test_data.solver_address,
+        alloy::primitives::U256::from(fill_amount),
+        escrow_nonce + 1,
+    )
+    .expect("failed to construct release tx");
+    let msg_hash: [u8; 32] = release_tx.msg_hash();
+    println!("Expected release tx hash: 0x{}", hex::encode(msg_hash));
+
+    // Call settle() with both proofs
+    let status = ws
+        .user_account
+        .call(ws.polymer_contract.id(), "settle")
+        .args_json(json!({
+            "escrow_proof": test_data.escrow_proof,
+            "fill_proof": test_data.fill_proof,
+            "order": test_data.order,
+            "escrow_address": test_data.escrow_address,
+            "solver": test_data.solver_address
+        }))
+        .deposit(NearToken::from_yoctonear(1))
+        .max_gas()
+        .transact_async()
+        .await?;
+
+    println!("settle() called, waiting for async processing...");
+
+    // Sleep to allow async processing; necessary for promise to resolve
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+    // Create expected MPC signature (following existing pattern)
+    let path = "polymer-settlement";
+    let predecessor_id = ws.polymer_contract.id();
+
+    // Get the expected Ethereum address from MPC's derived public key
+    let expected_eth_address = mpc.derive_eth_address(path, predecessor_id).await?;
+    println!("Expected MPC-derived ETH address: 0x{}", hex::encode(expected_eth_address));
+
+    // Create signature request and response
+    let (sign_request, sign_response) =
+        mpc.create_signature_for_settle(predecessor_id, msg_hash, path)?;
+
+    // Check pending request - first print all debug info
+    let pending = mpc.get_pending_request(&sign_request).await?;
+    println!("Pending request lookup result: {:?}", pending);
+    println!("Sign request: {:?}", sign_request);
+
+    // If no pending request, try to get settle() result to see error
+    if pending.is_none() {
+        println!("No pending request found. Checking settle() transaction result...");
+        let settle_result = status.await;
+        match &settle_result {
+            Ok(outcome) => {
+                println!("settle() outcome: success={}", outcome.is_success());
+                for log in outcome.logs() {
+                    println!("  Log: {}", log);
+                }
+                if outcome.is_failure() {
+                    println!("  Failure: {:?}", outcome.clone().into_result().unwrap_err());
+                }
+            }
+            Err(e) => println!("settle() error: {:?}", e),
+        }
+        panic!("pending request should exist after settle() is called");
+    }
+    println!("MPC pending request verified");
+
+    // Simulate MPC node calling respond
+    mpc.submit_signature_response(&sign_request, &sign_response)
+        .await?;
+    println!("MPC signature response submitted");
+
+    // Verify request is removed after response
+    assert!(
+        mpc.get_pending_request(&sign_request).await?.is_none(),
+        "pending request should be removed after response is submitted"
+    );
+
+    // Wait for the promise to resolve
+    let status = status.await?;
+    assert!(
+        status.is_success(),
+        "settle() failed: {:#?}",
+        status.into_result().unwrap_err()
+    );
+    println!("settle() completed successfully");
+
+    let result = status.into_result().unwrap();
+    let returned_response: mpc_contract::crypto_shared::SignatureResponse = result.json()?;
+    assert_eq!(
+        returned_response, sign_response,
+        "returned response does not match expected response"
+    );
+
+    // Recover the Ethereum address from the signature and verify
+    let recovered_eth_address = mpc.recover_eth_address(&returned_response, &msg_hash)?;
+    mpc.verify_addresses_match(&expected_eth_address, &recovered_eth_address)?;
+    println!("Signature verification passed!");
+
+    println!("\n=== settle() test completed successfully ===");
+    println!("Verified:");
+    println!("  - Escrow proof validated (IAVL + signature)");
+    println!("  - Fill proof validated (IAVL + signature)");
+    println!("  - Order ID matched between proofs");
+    println!("  - Fill output validated (chain_id, recipient, amount)");
+    println!("  - MPC signature request created correctly");
+    println!("  - Signature returned and verified");
 
     Ok(())
 }

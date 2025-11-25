@@ -72,6 +72,9 @@ rand = "0.8"
 axum = { version = "0.7", features = ["macros"] }
 serde_yaml = "0.9"
 hex = "0.4"
+serde_json = "1.0"
+k256 = { version = "0.13", features = ["ecdsa", "std"] }
+sha2 = "0.10"
 
 [[bin]]
 name = "sandbox-server"

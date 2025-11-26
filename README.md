@@ -1,26 +1,26 @@
 # Lean Intent Framework
 
-A lightweight cross-chain intent settlement framework that enables trustless EVM transaction execution without requiring smart contracts on origin or destination chains.
+A lightweight cross-chain intent settlement framework that enables intent execution without requiring smart contracts on either the origin or destination chains. Meant to keep onchain costs on source / destination to a minimum. 
 
 ## Overview
 
-The Lean Intent Framework is a minimal alternative to the [Open Intents Framework (OIF)](https://github.com/openintentsframework/oif-contracts) that achieves cross-chain intent settlement through:
+The Lean Intent Framework is a low calorie alternative to the [Open Intents Framework (OIF)](https://github.com/openintentsframework/oif-contracts) that achieves cross-chain intent settlement through:
 
 - **NEAR as the settlement layer** - All validation and signing happens on NEAR Protocol
-- **Polymer proofs** - Cryptographic proofs of EVM transactions replace on-chain contract calls
+- **Polymer proofs** - Cross chain proofs of EVM transactions bind escrow / fills to an intent order
 - **MPC signing** - NEAR's Chain Signatures (threshold ECDSA) signs release transactions
 - **No origin/destination contracts** - Users interact directly with EOAs; no InputSettler or OutputSettler contracts needed
 
 ### Lean vs Traditional OIF
 
-| Aspect | Traditional OIF | Lean Intent Framework |
-|--------|-----------------|----------------------|
-| Origin Chain | Requires `InputSettlerEscrow` contract | Direct transfer to MPC-controlled EOA |
-| Destination Chain | Requires `OutputSettler` contract | Solver fills via direct transfer |
-| Proof System | On-chain oracle verification | Polymer state proofs verified on NEAR |
-| Settlement | On-chain atomic settlement | NEAR validates proofs, MPC signs release |
-| Gas Costs | High (multiple contract calls) | Low (simple transfers + NEAR validation) |
-| Deployment | Deploy contracts per chain | Zero EVM deployment required |
+| Aspect            | Traditional OIF                          | Lean Intent Framework                     |
+|-------------------|------------------------------------------|-------------------------------------------|
+| Origin Chain      | Requires `InputSettlerEscrow` contract   | Direct transfer to MPC-controlled EOA     |
+| Destination Chain | Requires `OutputSettler` contract        | Solver fills via direct transfer          |
+| Proof System      | On-chain oracle verification             | Polymer proofs verified on NEAR           |
+| Settlement        | On-chain atomic settlement               | NEAR validates proofs, MPC signs release  |
+| Gas Costs         | High (multiple contract calls)           | Low (simple transfers + NEAR validation)  |
+| Deployment        | Deploy contracts per chain               | Zero EVM deployment required              |
 
 ## How It Works
 

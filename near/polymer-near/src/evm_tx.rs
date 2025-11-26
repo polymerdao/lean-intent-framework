@@ -9,27 +9,6 @@ use near_sdk::{NearSchema, serde_json};
 
 use crate::tx_proof::EVMTxProofArgs;
 
-/// User order
-#[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize, NearSchema, Default)]
-#[borsh(crate = "near_sdk::borsh")]
-pub struct Order {
-    pub input_chain_id: u64,
-    pub input_escrow_address: [u8; 20],
-    /// uint256 in Wei
-    pub input_value: Vec<u8>,
-    pub output_chain_id: u64,
-    pub output_recipient: [u8; 20],
-    pub output_value: Vec<u8>,
-    pub solver_address: [u8; 20],
-}
-
-impl Order {
-    pub fn order_hash(&self) -> [u8; 32] {
-        let bz = serde_json::to_vec(self).unwrap_or_else(|_| vec![]);
-        keccak256(&bz).into()
-    }
-}
-
 /// Result returned from transaction validation
 #[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize, NearSchema)]
 #[borsh(crate = "near_sdk::borsh")]
@@ -47,6 +26,38 @@ pub struct UnsignedEvmTx {
 impl UnsignedEvmTx {
     pub fn from_args(args: EVMTxProofArgs) -> Result<Self> {
         let tx_request = from_args(args);
+        let typed_tx = tx_request
+            .build_typed_tx()
+            .map_err(|_| anyhow::anyhow!("Failed to build typed transaction"))?;
+        let tx = typed_tx
+            .eip1559()
+            .ok_or_else(|| anyhow::anyhow!("Failed to convert to EIP-1559 transaction"))?
+            .clone();
+        Ok(Self { tx })
+    }
+
+    /// Create a release transaction (simple ETH transfer from escrow to solver)
+    pub fn from_release(
+        chain_id: u64,
+        from: [u8; 20],
+        to: [u8; 20],
+        value: U256,
+        nonce: u64,
+    ) -> Result<Self> {
+        let tx_request = TransactionRequest {
+            chain_id: Some(chain_id),
+            from: Some(Address::from(from).into()),
+            to: Some(Address::from(to).into()),
+            nonce: Some(nonce),
+            value: Some(value),
+            input: Bytes::new().into(),
+            max_priority_fee_per_gas: Some(4),
+            max_fee_per_gas: Some(50_000_000_000), // 50 Gwei default max fee
+            gas: Some(21_000),                     // 21k gas for simple transfer
+            transaction_type: Some(TxType::Eip1559.into()),
+            ..Default::default()
+        };
+
         let typed_tx = tx_request
             .build_typed_tx()
             .map_err(|_| anyhow::anyhow!("Failed to build typed transaction"))?;

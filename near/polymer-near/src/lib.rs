@@ -3,12 +3,14 @@ use near_sdk::{AccountId, Gas, NearToken, PanicOnDefault, env, log, near, serde_
 use tx_proof::{EVMTxProofArgs, Result};
 
 pub mod evm_tx;
+pub mod standard_order;
 pub mod tx_proof;
 
 mod mpc;
 use mpc::{DomainId, Payload, SignRequestArgs};
 
-use crate::{evm_tx::Order, tx_proof::ContractError};
+use crate::standard_order::{StandardOrder, extract_order_id_from_calldata};
+use crate::tx_proof::ContractError;
 pub use evm_tx::{UnsignedEvmTx, ValidationResult};
 
 /// EVM hash type, bytes32, aka bits-256
@@ -68,28 +70,138 @@ impl Contract {
         Ok(evm_tx.into())
     }
 
-    #[handle_result]
+    /// Settle an order by validating escrow and fill proofs
+    ///
+    /// # Arguments
+    /// * `escrow_proof` - Polymer proof of user's escrow transaction on source chain
+    /// * `fill_proof` - Polymer proof of solver's fill transaction on destination chain
+    /// * `order` - The StandardOrder that was escrowed and filled
+    /// * `escrow_address` - The MPC-controlled EOA that received the escrow
+    /// * `solver` - The solver address to receive the escrowed funds
+    ///
+    /// # Flow
+    /// 1. Verify both Polymer proofs
+    /// 2. Extract order_id from both proofs' tx calldata
+    /// 3. Verify order_id matches between escrow and fill proofs
+    /// 4. Compute order.order_identifier() and verify it matches
+    /// 5. Verify fill details match order.outputs[0]
+    /// 6. Request MPC signature for release transaction
     #[payable]
-    pub fn settle(&mut self, proof: Vec<u8>, order: Order) {
-        let args =
-            EVMTxProofArgs::try_from(Bytes::from(proof)).expect("Failed to decode evm tx proof");
-        args.verify_tx(self.signer_chain_id, &self.signer_addr)
-            .expect("Failed to verify evm tx proof");
-        log!("evm tx proof verified");
-        let evm_tx = evm_tx::UnsignedEvmTx::from_args(args).expect("Failed to construct evm tx");
-        log!(
-            "Constructed EIP-1559 tx hash: 0x{}",
-            hex::encode(evm_tx.msg_hash())
+    pub fn settle(
+        &mut self,
+        escrow_proof: Vec<u8>,
+        fill_proof: Vec<u8>,
+        order: StandardOrder,
+        escrow_address: [u8; 20],
+        solver: [u8; 20],
+    ) {
+        // 1. Verify escrow proof
+        let escrow_args = EVMTxProofArgs::try_from(Bytes::from(escrow_proof))
+            .expect("Failed to decode escrow proof");
+        escrow_args
+            .verify_tx(self.signer_chain_id, &self.signer_addr)
+            .expect("Failed to verify escrow proof");
+        log!("Escrow proof verified for chain {}", escrow_args.chain_id);
+
+        // 2. Verify escrow was sent to the provided escrow_address
+        assert!(
+            escrow_args.tx_to == escrow_address,
+            "Escrow tx recipient does not match provided escrow_address"
         );
-        let order_hash = order.order_hash();
-        log!("order hash: 0x{}", hex::encode(order_hash));
+
+        // 3. Verify fill proof
+        let fill_args = EVMTxProofArgs::try_from(Bytes::from(fill_proof))
+            .expect("Failed to decode fill proof");
+        fill_args
+            .verify_tx(self.signer_chain_id, &self.signer_addr)
+            .expect("Failed to verify fill proof");
+        log!("Fill proof verified for chain {}", fill_args.chain_id);
+
+        // 4. Extract order_id from escrow tx calldata
+        let escrow_order_id = extract_order_id_from_calldata(&escrow_args.tx_data)
+            .expect("Invalid order ID in escrow calldata");
+        log!("Escrow order_id: 0x{}", hex::encode(escrow_order_id));
+
+        // 5. Extract order_id from fill tx calldata
+        let fill_order_id = extract_order_id_from_calldata(&fill_args.tx_data)
+            .expect("Invalid order ID in fill calldata");
+        log!("Fill order_id: 0x{}", hex::encode(fill_order_id));
+
+        // 6. Verify order_ids match between escrow and fill
+        assert!(
+            escrow_order_id == fill_order_id,
+            "Order ID mismatch between escrow and fill proofs"
+        );
+        log!("Order IDs match");
+
+        // 7. Compute expected order_id from order struct
+        let computed_order_id = order.order_identifier(escrow_args.chain_id, &escrow_address);
+        log!("Computed order_id: 0x{}", hex::encode(computed_order_id));
+
+        // 8. Verify computed order_id matches escrow proof's order_id
+        assert!(
+            computed_order_id == escrow_order_id,
+            "Computed order ID does not match escrow proof"
+        );
+        log!("Order identifier verified");
+
+        // 9. Validate fill matches order.outputs[0]
+        assert!(!order.outputs.is_empty(), "Order has no outputs");
+        let output = &order.outputs[0];
+
+        // Verify fill chain_id matches output chain_id
+        assert!(
+            fill_args.chain_id == output.chain_id,
+            "Fill chain ID does not match order output"
+        );
+
+        // Verify fill recipient (tx_to) matches output recipient (lower 20 bytes of bytes32)
+        let expected_recipient: [u8; 20] = output.recipient[12..32]
+            .try_into()
+            .expect("Invalid recipient format");
+        assert!(
+            fill_args.tx_to == expected_recipient,
+            "Fill recipient does not match order output"
+        );
+
+        // Verify fill amount (tx_value) matches output amount
+        let expected_amount = alloy::primitives::U256::from_be_bytes(output.amount);
+        assert!(
+            fill_args.tx_value >= expected_amount,
+            "Fill amount insufficient"
+        );
+
+        log!(
+            "Fill validated: recipient=0x{}, amount={}",
+            hex::encode(fill_args.tx_to),
+            fill_args.tx_value
+        );
+
+        // 10. Construct release transaction (transfer escrow to solver)
+        // For now, we'll construct a simple transfer from escrow to solver
+        let release_tx = evm_tx::UnsignedEvmTx::from_release(
+            escrow_args.chain_id,
+            escrow_address,
+            solver,
+            escrow_args.tx_value, // Release the escrowed amount
+            escrow_args.tx_nonce + 1, // Use next nonce
+        )
+        .expect("Failed to construct release transaction");
+
+        log!(
+            "Release tx hash: 0x{}",
+            hex::encode(release_tx.msg_hash())
+        );
+
+        // 11. Request MPC signature
         let req = SignRequestArgs {
-            payload_v2: Some(Payload::from_legacy_ecdsa(evm_tx.msg_hash().into())),
+            payload_v2: Some(Payload::from_legacy_ecdsa(release_tx.msg_hash().into())),
             path: SETTLEMENT_PATH.to_string(),
             domain_id: Some(DomainId::legacy_ecdsa_id()),
             ..Default::default()
         };
-        log!("signing request: {:?}", req);
+        log!("Signing request: {:?}", req);
+
         let promise = env::promise_create(
             self.mpc_account.clone(),
             "sign",
@@ -100,8 +212,10 @@ impl Contract {
             NearToken::from_yoctonear(1),
             Gas::from_tgas(15),
         );
-        log!("created promise: {:?}", promise);
+        log!("Created promise: {:?}", promise);
         env::promise_return(promise);
+        // NOTE: Do NOT return Ok(()) here - promise_return sets the function return value
+        // Returning Ok(()) would override the promise result with null
     }
 }
 

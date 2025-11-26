@@ -32,6 +32,17 @@ pub enum ContractError {
     InvalidMembershipProof(VerifyMembershipError),
     InvalidSignature,
     InvalidPayload,
+    // Order validation errors
+    OrderIdMismatch,
+    EscrowOrderIdMismatch,
+    FillOrderIdMismatch,
+    InvalidOrderId,
+    FillDeadlinePassed,
+    OrderExpired,
+    InvalidFillAmount,
+    InvalidFillRecipient,
+    InvalidFillToken,
+    InvalidFillChainId,
 }
 
 impl Display for ContractError {
@@ -48,6 +59,16 @@ impl FunctionError for ContractError {
             ContractError::InvalidMembershipProof(error) => error.panic(),
             ContractError::InvalidSignature => panic!("Invalid signature"),
             ContractError::InvalidPayload => panic!("Invalid payload"),
+            ContractError::OrderIdMismatch => panic!("Order ID mismatch between escrow and fill proofs"),
+            ContractError::EscrowOrderIdMismatch => panic!("Order ID does not match escrow proof tx calldata"),
+            ContractError::FillOrderIdMismatch => panic!("Order ID does not match fill proof tx calldata"),
+            ContractError::InvalidOrderId => panic!("Invalid order ID format in calldata"),
+            ContractError::FillDeadlinePassed => panic!("Fill deadline has passed"),
+            ContractError::OrderExpired => panic!("Order has expired"),
+            ContractError::InvalidFillAmount => panic!("Fill amount does not match order output"),
+            ContractError::InvalidFillRecipient => panic!("Fill recipient does not match order output"),
+            ContractError::InvalidFillToken => panic!("Fill token does not match order output"),
+            ContractError::InvalidFillChainId => panic!("Fill chain ID does not match order output"),
         }
     }
 }

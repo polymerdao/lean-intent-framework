@@ -1,12 +1,10 @@
 [package]
 name = "polymer-near"
-description = "cargo-near-new-project-description"
+description = "Cross-chain intent settlement using Polymer proofs and MPC signatures"
 version = "0.1.0"
 edition = "2024"
-# TODO: Fill out the repository field to help NEAR ecosystem tools to discover your project.
-# NEP-0330 is automatically implemented for all contracts built with https://github.com/near/cargo-near.
-# Link to the repository will be available via `contract_source_metadata` view-function.
-repository = "https://github.com/<xxx>/<xxx>"
+license = "MIT"
+repository = "https://github.com/pimlicolabs/lean-intent-framework"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -72,6 +70,9 @@ rand = "0.8"
 axum = { version = "0.7", features = ["macros"] }
 serde_yaml = "0.9"
 hex = "0.4"
+serde_json = "1.0"
+k256 = { version = "0.13", features = ["ecdsa", "std"] }
+sha2 = "0.10"
 
 [[bin]]
 name = "sandbox-server"

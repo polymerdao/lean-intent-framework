@@ -103,7 +103,13 @@ impl Contract {
             .expect("Failed to verify escrow proof");
         log!("Escrow proof verified for chain {}", escrow_args.chain_id);
 
-        // 2. Verify fill proof
+        // 2. Verify escrow was sent to the provided escrow_address
+        assert!(
+            escrow_args.tx_to == escrow_address,
+            "Escrow tx recipient does not match provided escrow_address"
+        );
+
+        // 3. Verify fill proof
         let fill_args = EVMTxProofArgs::try_from(Bytes::from(fill_proof))
             .expect("Failed to decode fill proof");
         fill_args
@@ -111,35 +117,35 @@ impl Contract {
             .expect("Failed to verify fill proof");
         log!("Fill proof verified for chain {}", fill_args.chain_id);
 
-        // 3. Extract order_id from escrow tx calldata
+        // 4. Extract order_id from escrow tx calldata
         let escrow_order_id = extract_order_id_from_calldata(&escrow_args.tx_data)
             .expect("Invalid order ID in escrow calldata");
         log!("Escrow order_id: 0x{}", hex::encode(escrow_order_id));
 
-        // 4. Extract order_id from fill tx calldata
+        // 5. Extract order_id from fill tx calldata
         let fill_order_id = extract_order_id_from_calldata(&fill_args.tx_data)
             .expect("Invalid order ID in fill calldata");
         log!("Fill order_id: 0x{}", hex::encode(fill_order_id));
 
-        // 5. Verify order_ids match between escrow and fill
+        // 6. Verify order_ids match between escrow and fill
         assert!(
             escrow_order_id == fill_order_id,
             "Order ID mismatch between escrow and fill proofs"
         );
         log!("Order IDs match");
 
-        // 6. Compute expected order_id from order struct
+        // 7. Compute expected order_id from order struct
         let computed_order_id = order.order_identifier(escrow_args.chain_id, &escrow_address);
         log!("Computed order_id: 0x{}", hex::encode(computed_order_id));
 
-        // 7. Verify computed order_id matches escrow proof's order_id
+        // 8. Verify computed order_id matches escrow proof's order_id
         assert!(
             computed_order_id == escrow_order_id,
             "Computed order ID does not match escrow proof"
         );
         log!("Order identifier verified");
 
-        // 8. Validate fill matches order.outputs[0]
+        // 9. Validate fill matches order.outputs[0]
         assert!(!order.outputs.is_empty(), "Order has no outputs");
         let output = &order.outputs[0];
 
@@ -171,7 +177,7 @@ impl Contract {
             fill_args.tx_value
         );
 
-        // 9. Construct release transaction (transfer escrow to solver)
+        // 10. Construct release transaction (transfer escrow to solver)
         // For now, we'll construct a simple transfer from escrow to solver
         let release_tx = evm_tx::UnsignedEvmTx::from_release(
             escrow_args.chain_id,
@@ -187,7 +193,7 @@ impl Contract {
             hex::encode(release_tx.msg_hash())
         );
 
-        // 10. Request MPC signature
+        // 11. Request MPC signature
         let req = SignRequestArgs {
             payload_v2: Some(Payload::from_legacy_ecdsa(release_tx.msg_hash().into())),
             path: SETTLEMENT_PATH.to_string(),

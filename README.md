@@ -2,6 +2,8 @@
 
 A lightweight cross-chain intent settlement framework that enables intent execution without requiring smart contracts on either the origin or destination chains. Meant to keep onchain costs on source / destination to a minimum. 
 
+NOTE: This is an early **alpha** version not meant for production use. Reach out to us for production usage.
+
 ## Overview
 
 The Lean Intent Framework is a low calorie alternative to the [Open Intents Framework (OIF)](https://github.com/openintentsframework/oif-contracts) that achieves cross-chain intent settlement through:

@@ -520,30 +520,27 @@ pub fn generate_settle_test_data(
     let fill_amount: u64 = 1_000_000_000_000_000_000; // 1 ETH
 
     // 3. Create StandardOrder with fill output
+    // Note: Using far-future expires timestamp to avoid expiry check failure in tests
     let order = StandardOrder {
         user: user_address,
         nonce: u64_to_u256_bytes(1),
         origin_chain_id: escrow_chain_id,
-        expires: 1700000000,
-        fill_deadline: 1699999000,
+        expires: 2000000000,  // Far future: ~2033
+        fill_deadline: 1999999000,
         input_oracle: [0; 20],
         inputs: vec![InputPair {
-            token: [0; 32],
+            token: [0; 32],  // Native ETH
             amount: u64_to_u256_bytes(fill_amount),
         }],
         outputs: vec![MandateOutput {
-            oracle: [0; 32],
-            settler: [0; 32],
             chain_id: fill_chain_id,  // MUST match fill proof chain_id
-            token: [0; 32],
+            token: [0; 32],  // Native ETH
             amount: u64_to_u256_bytes(fill_amount),  // MUST be <= fill proof tx_value
             recipient: {
                 let mut r = [0u8; 32];
                 r[12..32].copy_from_slice(&recipient_address);  // Lower 20 bytes
                 r
             },  // MUST match fill proof tx_to
-            callback_data: vec![],
-            context: vec![],
         }],
     };
 

@@ -15,19 +15,18 @@ The Lean Intent Framework is a low calorie alternative to the [Open Intents Fram
 
 ### Lean vs Traditional OIF
 
-| Aspect            | Traditional OIF                          | Lean Intent Framework                     |
-|-------------------|------------------------------------------|-------------------------------------------|
-| Origin Chain      | Requires `InputSettlerEscrow` contract   | Direct transfer to MPC-controlled EOA     |
-| Destination Chain | Requires `OutputSettler` contract        | Solver fills via direct transfer          |
-| Proof System      | On-chain oracle verification             | Polymer proofs verified on NEAR           |
-| Settlement        | On-chain atomic settlement               | NEAR validates proofs, MPC signs release  |
-| Gas Costs         | High (multiple contract calls)           | Low (simple transfers + NEAR validation)  |
-| Deployment        | Deploy contracts per chain               | Zero EVM deployment required              |
+| Aspect            | Traditional OIF                           | Lean Intent Framework                               |
+|-------------------|-------------------------------------------|-----------------------------------------------------|
+| Origin Chain      | Requires `InputSettlerEscrow` contract    | Direct transfer to MPC-controlled EOA               |
+| Destination Chain | Requires `OutputSettler` contract         | Solver fills via direct transfer                    |
+| Settlement        | Escrow contract on source releases funds  | Polymer proofs verified on NEAR, MPC signs release  |
+| Gas Costs         | High (multiple contract calls)            | Low (simple transfers + NEAR validation)            |
+| Deployment        | Deploy contracts per chain                | No contract deployments per chain required          |
 
 ## How It Works
 
 ```
-Source Chain                    NEAR Contract                 Destination Chain
+Source Chain                        NEAR                    Destination Chain
      |                               |                               |
      |  1. User escrows funds        |                               |
      |     to MPC-controlled EOA     |                               |

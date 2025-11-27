@@ -62,13 +62,21 @@ The `settle()` method performs the following onchain validations:
 - `order.order_identifier(escrow_chain_id, escrow_address) == escrow_order_id`
 - Verifies the provided `StandardOrder` struct matches the order in the proofs
 
-### 7. Fill Output Validation
+### 7. Order Expiration Check
+- `current_timestamp <= order.expires` - Order has not expired
+- Uses NEAR block timestamp to validate settlement is within expiry window
+
+### 8. Input Validation
+- `escrow_args.tx_value >= sum(order.inputs[].amount)` - Escrow covers order inputs
+- Currently supports native ETH only (token field must be zero)
+
+### 9. Fill Output Validation
 - `order.outputs` is non-empty
 - `fill_args.chain_id == order.outputs[0].chain_id` - Fill on correct chain
 - `fill_args.tx_to == order.outputs[0].recipient[12..32]` - Correct recipient
 - `fill_args.tx_value >= order.outputs[0].amount` - Sufficient amount delivered
 
-### 8. Release Transaction
+### 10. Release Transaction
 - Constructs an EIP-1559 transaction transferring escrowed funds to solver
 - Requests MPC signature via cross-contract call
 - Returns signed transaction for broadcast
@@ -139,6 +147,18 @@ Endpoints:
 - `POST /view/:contract_name` - Call view method
 - `GET /escrow/evm` - Get derived EVM escrow address
 
+## LIF-Simplified Order Types
+
+This contract uses a simplified version of the OIF StandardOrder and MandateOutput types. The following fields from the original OIF types are **not used** in LIF:
+
+**MandateOutput (removed fields):**
+- `oracle` - LIF uses Polymer proofs directly, no separate oracle contract
+- `settler` - LIF has no OutputSettler contracts, fills are direct transfers
+- `callbackData` - Would require on-chain settler, breaks lean approach
+- `context` - Order types (dutch auction, exclusive) not yet supported
+
+**Why simplified?** LIF intentionally avoids on-chain contracts on destination chains. Instead of using OutputSettler contracts, solvers fill orders via direct transfers and the fill is proven via Polymer to NEAR.
+
 ## Project Structure
 
 ```
@@ -146,7 +166,7 @@ src/
 ├── lib.rs              # Main contract with settle() method
 ├── evm_tx.rs           # EVM transaction construction and signing
 ├── tx_proof.rs         # Polymer proof parsing and verification
-├── standard_order.rs   # OIF StandardOrder types
+├── standard_order.rs   # Simplified OIF StandardOrder/MandateOutput types
 ├── mpc.rs              # MPC contract interface types
 └── bin/
     └── sandbox-server.rs  # Local HTTP server for testing

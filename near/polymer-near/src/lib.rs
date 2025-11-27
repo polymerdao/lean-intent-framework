@@ -145,17 +145,36 @@ impl Contract {
         );
         log!("Order identifier verified");
 
-        // 9. Validate fill matches order.outputs[0]
+        // 9. Validate order has not expired
+        let current_timestamp = env::block_timestamp() / 1_000_000_000; // ns to seconds
+        assert!(
+            !order.is_expired(current_timestamp),
+            "Order has expired"
+        );
+        log!("Order not expired (expires: {}, current: {})", order.expires, current_timestamp);
+
+        // 10. Validate escrow amount matches order inputs (native ETH only for now)
+        let total_input: alloy::primitives::U256 = order.inputs.iter().fold(
+            alloy::primitives::U256::ZERO,
+            |acc, input| acc + alloy::primitives::U256::from_be_bytes(input.amount)
+        );
+        assert!(
+            escrow_args.tx_value >= total_input,
+            "Escrow amount insufficient for order inputs"
+        );
+        log!("Escrow amount validated: {} >= {}", escrow_args.tx_value, total_input);
+
+        // 11. Validate fill matches order.outputs[0]
         assert!(!order.outputs.is_empty(), "Order has no outputs");
         let output = &order.outputs[0];
 
-        // Verify fill chain_id matches output chain_id
+        // 12. Verify fill chain_id matches output chain_id
         assert!(
             fill_args.chain_id == output.chain_id,
             "Fill chain ID does not match order output"
         );
 
-        // Verify fill recipient (tx_to) matches output recipient (lower 20 bytes of bytes32)
+        // 13. Verify fill recipient (tx_to) matches output recipient (lower 20 bytes of bytes32)
         let expected_recipient: [u8; 20] = output.recipient[12..32]
             .try_into()
             .expect("Invalid recipient format");
@@ -164,7 +183,7 @@ impl Contract {
             "Fill recipient does not match order output"
         );
 
-        // Verify fill amount (tx_value) matches output amount
+        // 14. Verify fill amount (tx_value) matches output amount
         let expected_amount = alloy::primitives::U256::from_be_bytes(output.amount);
         assert!(
             fill_args.tx_value >= expected_amount,
@@ -177,7 +196,7 @@ impl Contract {
             fill_args.tx_value
         );
 
-        // 10. Construct release transaction (transfer escrow to solver)
+        // 15. Construct release transaction (transfer escrow to solver)
         // For now, we'll construct a simple transfer from escrow to solver
         let release_tx = evm_tx::UnsignedEvmTx::from_release(
             escrow_args.chain_id,
@@ -193,7 +212,7 @@ impl Contract {
             hex::encode(release_tx.msg_hash())
         );
 
-        // 11. Request MPC signature
+        // 16. Request MPC signature
         let req = SignRequestArgs {
             payload_v2: Some(Payload::from_legacy_ecdsa(release_tx.msg_hash().into())),
             path: SETTLEMENT_PATH.to_string(),

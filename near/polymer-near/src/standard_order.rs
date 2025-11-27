@@ -10,32 +10,30 @@ use near_sdk::serde::{Deserialize, Serialize};
 use near_sdk::NearSchema;
 
 /// MandateOutput represents a single output requirement in an order.
-/// Maps to Solidity's MandateOutput struct from MandateOutputType.sol
+///
+/// This is a simplified version of OIF's MandateOutput for the Lean Intent Framework.
+/// Removed fields (not needed in LIF):
+/// - `oracle`: LIF uses Polymer proofs directly, no separate oracle contract
+/// - `settler`: LIF has no OutputSettler contracts, fills are direct transfers
+/// - `callbackData`: Would require on-chain settler, breaks lean approach
+/// - `context`: Order types (dutch auction, exclusive) not yet supported
 #[derive(
     BorshDeserialize, BorshSerialize, Serialize, Deserialize, NearSchema, Clone, Default, Debug,
 )]
 #[borsh(crate = "near_sdk::borsh")]
 #[serde(crate = "near_sdk::serde")]
 pub struct MandateOutput {
-    /// Oracle implementation responsible for collecting proof from settler on output chain
-    /// bytes32 in Solidity
-    pub oracle: [u8; 32],
-    /// Output Settler on the output chain responsible for settling the output payment
-    /// bytes32 in Solidity
-    pub settler: [u8; 32],
     /// Chain ID of the output chain
-    /// uint256 in Solidity (stored as u64 for convenience, encoded as 32 bytes)
+    /// uint256 in Solidity (stored as u64 for convenience)
     pub chain_id: u64,
     /// Token address (bytes32 for cross-chain compatibility)
+    /// Use [0u8; 32] for native ETH
     pub token: [u8; 32],
     /// Amount to transfer (uint256, stored as 32-byte big-endian)
     pub amount: [u8; 32],
     /// Recipient address (bytes32 for cross-chain compatibility)
+    /// Address is in the lower 20 bytes (bytes32[12..32])
     pub recipient: [u8; 32],
-    /// Callback data for recipient settlement callback (variable-length bytes)
-    pub callback_data: Vec<u8>,
-    /// Additional output context (variable-length bytes)
-    pub context: Vec<u8>,
 }
 
 /// StandardOrder represents a complete OIF order.

@@ -595,3 +595,237 @@ Example error messages:
 - `"InvalidProof"`: Proof decoding or format error
 - `"InvalidSignature"`: Signature verification failed
 - `"InvalidPayload"`: Failed to construct EIP-1559 transaction
+
+---
+
+## Integration with Near Polymer Prover Contract
+
+There are two main approaches for integrating the Polymer Prover contract into your Near smart contract:
+
+### Approach 1: Cross-Contract Call (Recommended for Most Cases)
+
+Cross-contract calls allow you to keep your contract separate from the Polymer Prover contract. This is recommended when you want to use a shared, deployed instance of the prover.
+
+**Key Points:**
+- All Near cross-contract calls are asynchronous
+- Requires defining a callback function to process the validation result
+- The callback receives the result via `Promise` mechanism
+
+#### Example: Cross-Contract Call Integration
+
+```rust
+use near_sdk::{env, near, Promise, PromiseError, Gas, NearToken, log};
+
+#[near(serializers=[borsh, json])]
+pub struct ValidationResult {
+    pub msg_hash: String,
+    pub tx: TxEip1559,  // Will be tx_json: String until type change is implemented
+}
+
+#[near(serializers=[borsh, json])]
+pub struct TxEip1559 {
+    pub chain_id: u64,
+    pub nonce: u64,
+    pub gas_limit: u64,
+    pub max_fee_per_gas: u128,
+    pub max_priority_fee_per_gas: u128,
+    pub to: Option<[u8; 20]>,
+    pub value: [u8; 32],
+    pub input: Vec<u8>,
+    pub access_list: Vec<AccessListItem>,
+}
+
+#[near(serializers=[borsh, json])]
+pub struct AccessListItem {
+    pub address: [u8; 20],
+    pub storage_keys: Vec<[u8; 32]>,
+}
+
+#[near(contract_state)]
+pub struct MyContract {
+    polymer_prover: AccountId,
+}
+
+#[near]
+impl MyContract {
+    /// Validate an EVM transaction proof via cross-contract call
+    pub fn validate_proof(&self, proof: Vec<u8>) -> Promise {
+        // Call the Polymer Prover contract
+        Promise::new(self.polymer_prover.clone())
+            .function_call(
+                "validate_evm_tx_proof".to_string(),
+                serde_json::to_vec(&serde_json::json!({
+                    "proof": proof
+                })).unwrap(),
+                NearToken::from_yoctonear(0),  // No deposit required
+                Gas::from_tgas(50),  // 50 TGas for validation
+            )
+            .then(
+                // Callback to process the result
+                Promise::new(env::current_account_id())
+                    .function_call(
+                        "on_proof_validated".to_string(),
+                        vec![],
+                        NearToken::from_yoctonear(0),
+                        Gas::from_tgas(10),  // 10 TGas for callback
+                    )
+            )
+    }
+
+    /// Callback to handle validation result
+    #[private]
+    pub fn on_proof_validated(
+        &mut self,
+        #[callback_result] result: Result<ValidationResult, PromiseError>
+    ) {
+        match result {
+            Ok(validation_result) => {
+                log!("Proof validated successfully!");
+                log!("Message hash: {}", validation_result.msg_hash);
+
+                // Process the validated transaction
+                // Note: Currently tx is tx_json: String, so you'd need to parse it
+                // After the type change, you can access fields directly:
+                // log!("Chain ID: {}", validation_result.tx.chain_id);
+                // log!("Nonce: {}", validation_result.tx.nonce);
+
+                // Your business logic here
+                self.process_validated_transaction(validation_result);
+            }
+            Err(e) => {
+                log!("Proof validation failed: {:?}", e);
+                // Handle validation failure
+            }
+        }
+    }
+
+    fn process_validated_transaction(&mut self, result: ValidationResult) {
+        // Implement your business logic
+        // Example: Store the transaction hash, execute conditional logic, etc.
+    }
+}
+```
+
+#### JavaScript Integration with Cross-Contract Call
+
+```typescript
+import { connect, Contract } from 'near-api-js';
+
+interface MyContract extends Contract {
+  validate_proof(args: { proof: number[] }): Promise<void>;
+}
+
+async function validateProofViaContract(
+  myContractId: string,
+  proofBase64: string
+) {
+  const near = await connect(config);
+  const account = await near.account('user.testnet');
+
+  const contract = new Contract(account, myContractId, {
+    viewMethods: [],
+    changeMethods: ['validate_proof'],
+  }) as MyContract;
+
+  const proofBytes = Buffer.from(proofBase64, 'base64');
+
+  // This triggers the cross-contract call
+  // The result will be processed in the callback
+  await contract.validate_proof({
+    proof: Array.from(proofBytes),
+  });
+
+  console.log('Validation initiated, check callback for result');
+}
+```
+
+### Approach 2: Embed as Dependency (For Tight Integration)
+
+If you need synchronous access or want to avoid cross-contract call overhead, you can embed the Polymer Prover logic directly into your contract.
+
+**Pros:**
+- Synchronous execution (no callbacks needed)
+- Lower gas costs (no cross-contract call overhead)
+- Single transaction execution
+
+**Cons:**
+- Increases your contract size
+- Need to redeploy your contract for prover updates
+- Duplicates code if multiple contracts need validation
+
+#### Example: Embedded Integration
+
+Add to your `Cargo.toml`:
+```toml
+[dependencies]
+polymer-near = { path = "../polymer-near" }
+# Or from git:
+# polymer-near = { git = "https://github.com/polymerdao/...", branch = "main" }
+```
+
+In your contract:
+```rust
+use near_sdk::{near, log};
+use polymer_near::tx_proof::{EVMTxProofArgs, Result};
+use polymer_near::evm_tx::{UnsignedEvmTx, ValidationResult};
+use alloy::primitives::Bytes;
+
+#[near(contract_state)]
+pub struct MyContract {
+    signer_addr: [u8; 20],
+    signer_chain_id: u64,
+}
+
+#[near]
+impl MyContract {
+    /// Validate proof directly (synchronous)
+    #[handle_result]
+    pub fn validate_proof_embedded(&self, proof: Vec<u8>) -> Result<ValidationResult> {
+        // Decode and verify proof
+        let args = EVMTxProofArgs::try_from(Bytes::from(proof))?;
+        args.verify_tx(self.signer_chain_id, &self.signer_addr)?;
+
+        // Construct transaction
+        let evm_tx = UnsignedEvmTx::from_args(args)?;
+
+        log!("Validated tx hash: 0x{}", hex::encode(evm_tx.msg_hash()));
+
+        // Can immediately use the result in the same call
+        let result: ValidationResult = evm_tx.into();
+
+        // Process synchronously
+        self.process_transaction(&result);
+
+        Ok(result)
+    }
+
+    fn process_transaction(&self, result: &ValidationResult) {
+        // Your business logic here
+        log!("Processing tx: {}", result.msg_hash);
+    }
+}
+```
+
+### Comparison: Cross-Contract vs Embedded
+
+| Aspect | Cross-Contract Call | Embedded |
+|--------|-------------------|----------|
+| **Execution** | Asynchronous (requires callback) | Synchronous |
+| **Gas Cost** | Higher (cross-contract overhead) | Lower |
+| **Contract Size** | Smaller | Larger |
+| **Upgradability** | Use latest prover without redeploying | Must redeploy for updates |
+| **Code Reuse** | Shared prover instance | Duplicated per contract |
+| **Complexity** | Moderate (callback handling) | Simple (direct function call) |
+| **Best For** | Multiple contracts sharing validation | Single contract, performance-critical |
+
+### Recommendation
+
+- **Use Cross-Contract Call** if:
+  - Multiple contracts need proof validation
+  - You want to use a shared, maintained prover instance
+  - Contract size is a concern
+
+- **Use Embedded** if:
+  - You need synchronous validation
+  - Performance/gas optimization is critical
+  - Your contract is standalone and size permits

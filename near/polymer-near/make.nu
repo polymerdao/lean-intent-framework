@@ -38,7 +38,16 @@ export def "sandbox compile" [] {
 
 # submit settlement proof to polymer.settle
 export def "sandbox settle" [proof: string] {
-    sandbox call polymer settle --async {proof: (hex-to-bytes $proof)}
+    let order = {
+        input_chain_id: 901,
+        input_escrow_address: 0..20,
+        input_value: 0..32,
+        output_chain_id: 902,
+        output_recipient: 0..20,
+        output_value: 0..32,
+        solver_address: 0..20,
+    }
+    sandbox call polymer settle --async {proof: (hex-to-bytes $proof), order: $order}
 }
 
 # submit settlement proof to polymer.settle

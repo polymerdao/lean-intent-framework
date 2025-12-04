@@ -48,7 +48,7 @@ async fn test_basics_on() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test]
-#[ignore = "requires cargo-near CLI and testdata"]
+// #[ignore = "requires cargo-near CLI and testdata"]
 async fn test_validate_evm_tx_proof() -> Result<(), Box<dyn std::error::Error>> {
     let ws = Workspace::basic().await?;
 
@@ -107,10 +107,19 @@ async fn test_settle_two_proof() -> Result<(), Box<dyn std::error::Error>> {
     let test_data = generate_settle_test_data(escrow_chain_id, fill_chain_id, signer_chain_id);
 
     println!("Generated settle test data:");
-    println!("  signer_address: 0x{}", hex::encode(test_data.signer_address));
+    println!(
+        "  signer_address: 0x{}",
+        hex::encode(test_data.signer_address)
+    );
     println!("  order_id: 0x{}", hex::encode(test_data.order_id));
-    println!("  escrow_address: 0x{}", hex::encode(test_data.escrow_address));
-    println!("  solver_address: 0x{}", hex::encode(test_data.solver_address));
+    println!(
+        "  escrow_address: 0x{}",
+        hex::encode(test_data.escrow_address)
+    );
+    println!(
+        "  solver_address: 0x{}",
+        hex::encode(test_data.solver_address)
+    );
 
     // Initialize polymer contract with the generated signer
     ws.user_account
@@ -169,7 +178,10 @@ async fn test_settle_two_proof() -> Result<(), Box<dyn std::error::Error>> {
 
     // Get the expected Ethereum address from MPC's derived public key
     let expected_eth_address = mpc.derive_eth_address(path, predecessor_id).await?;
-    println!("Expected MPC-derived ETH address: 0x{}", hex::encode(expected_eth_address));
+    println!(
+        "Expected MPC-derived ETH address: 0x{}",
+        hex::encode(expected_eth_address)
+    );
 
     // Create signature request and response
     let (sign_request, sign_response) =
@@ -191,7 +203,10 @@ async fn test_settle_two_proof() -> Result<(), Box<dyn std::error::Error>> {
                     println!("  Log: {}", log);
                 }
                 if outcome.is_failure() {
-                    println!("  Failure: {:?}", outcome.clone().into_result().unwrap_err());
+                    println!(
+                        "  Failure: {:?}",
+                        outcome.clone().into_result().unwrap_err()
+                    );
                 }
             }
             Err(e) => println!("settle() error: {:?}", e),
